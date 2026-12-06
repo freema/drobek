@@ -454,7 +454,9 @@ package, `"paths": { "@/*": ["src/*"] }` for the shadcn/ui alias), an
 pages → `public/` binaries with `create_asset_upload` → Supabase Auth,
 tables, Storage and Edge Functions become the `auth`, `data`, `files` and
 `proxy` modules → `publish` only when the user asks. Next.js, Remix or
-SvelteKit server code does not port: say so at once.
+SvelteKit server code does not port: say so at once. The client of a Next.js
+export (Rocket.new, Anything) is rebuilt as a `react-ts` app on the modules;
+Flutter and Expo apps do not port.
 
 ## One writer at a time
 

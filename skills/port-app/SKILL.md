@@ -1,20 +1,19 @@
 ---
 name: port-app
-description: the user brings a Lovable, Bolt, v0 or other Vite + React project (repo, zip, folder) to drobek — files kept, packages pinned on esm.sh, Tailwind in the page, Supabase calls moved to drobek modules
+description: the user brings a Lovable, Bolt, v0, Rocket.new, Anything or other Vite + React or Next.js export (repo, zip, folder) to drobek — files kept, packages on esm.sh, backend calls moved to modules, a Next.js client rebuilt
 ---
 
 # port-app — move a Lovable, Bolt, v0 or Vite + React app to drobek
 
 ## 1. When to use
 
-The user brings a project exported from Lovable, Bolt, v0, StackBlitz or any
-Vite + React (+ TypeScript, Tailwind, shadcn/ui) app — a repo, a zip, a folder.
-YOU port it from the files you have; the server fetches nothing. Most files go
-over unchanged: drobek compiles the TSX, `drobek.json` `paths` resolves `@/`,
-packages load from esm.sh. Not this skill: Next.js, Remix, SvelteKit, Nuxt or
-Astro with server code (route handlers, server components or actions) — tell
-the user at once that the server part does not port; the client components
-can be rebuilt as a react-ts app. A Claude artifact → `skill_info('port-artifact')`.
+The user brings a project exported from Lovable, Bolt, v0, StackBlitz, Rocket.new, Anything or any
+Vite + React (+ TypeScript, Tailwind, shadcn/ui) app — a repo, a zip, a folder. YOU port it from the
+files you have; the server fetches nothing. Most files go over unchanged: drobek compiles the TSX,
+`drobek.json` `paths` resolves `@/`, packages load from esm.sh. A Next.js export (also Remix, SvelteKit,
+Nuxt, Astro) has server code and no server runs here: tell the user at once that route handlers, server
+components and actions do not port and the client is rebuilt as a react-ts app (the last rows of step 4).
+Flutter and Expo (React Native) apps do not port. A Claude artifact → `skill_info('port-artifact')`.
 
 ## 2. Minimal working code
 
@@ -95,9 +94,8 @@ export const signGuestbook = (entry: Entry) => messages.create(entry);
    `src/main.tsx` and `src/App.tsx` — `drobek.json`, `index.html`, `src/index.css`, `src/lib/*`,
    `src/components/*`, the pages (nothing imports them yet: the template's `src/main.tsx` still
    compiles) — then those two, deleting the template's `src/styles.css`; fix `compile.errors`.
-3. `public/x` is served at `/x`: text (`.svg`, `robots.txt`, a manifest) via
-   `write_files` at `x`; images and fonts via `create_asset_upload({ app_id,
-   path: "x", size })` + `curl -T` — never base64.
+3. `public/x` is served at `/x`: text (`.svg`, `robots.txt`, a manifest) via `write_files` at `x`;
+   images and fonts via `create_asset_upload({ app_id, path: "x", size })` + `curl -T` — never base64.
 4. Backends, each after its `skill_info`:
 
 | in the export | on drobek |
@@ -110,12 +108,14 @@ export const signGuestbook = (entry: Entry) => messages.create(entry);
 | a form posting to a third party | `forms` — `skill_info('forms')` |
 | incoming webhooks (Stripe, GitHub) | `webhooks` — `skill_info('webhooks')` |
 | `import.meta.env.VITE_*` | a public value → a constant; a secret → the upstream's key in the dashboard |
+| Next.js pages (`app/**/page.tsx`, `pages/*`), `next/link`, `next/navigation`, `next/image`, `next/font` | `src/pages/*` behind `react-router-dom` routes, `<Link to>`, its hooks, `<img>`, a font in CSS; drop `"use client"` and `next.config.*` |
+| route handlers (`app/api/**/route.*`), server actions, a SQL helper (`app/api/utils/sql`) | each query → a `data` call in the client; the check the server made → the collection's `rules` |
+| the builder's runtime (`useUser`, `useUpload`, `/integrations/*` AI endpoints, `ANYTHING_*` / `CREATE_*` env) | `drobek.auth.me()`, `files`, a `proxy` upstream on the owner's own API key; the env is dropped |
 
-5. Check `compile.warnings` (`blocked_by_csp`, `missing_reference`), `get_app`
-   (`type_error`), give the user the `preview_url`, after they opened it
-   `get_logs({ app_id, kind: "runtime" })`. Checklist: every route renders (a
-   deep link too), no request outside the app and esm.sh in the network log,
-   a phone width, dark mode when the original had it.
+5. Check `compile.warnings` (`blocked_by_csp`, `missing_reference`), `get_app` (`type_error`), give
+   the user the `preview_url`, after they opened it `get_logs({ app_id, kind: "runtime" })`.
+   Checklist: every route renders (a deep link too), no request outside the app and esm.sh in the
+   network log, a phone width, dark mode when the original had it.
 6. `publish({ app_id })` ONLY when the user explicitly asks.
 
 ## 4. Rules and limits

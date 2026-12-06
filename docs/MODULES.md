@@ -1624,7 +1624,8 @@ drobek: text files unchanged with `write_files`, every binary through
 `window.claude.*`) and `port-app` (moving a Lovable, Bolt, v0 or Vite + React
 project to drobek: pinned esm.sh imports with one React, the `@/` alias
 through `drobek.json` `paths`, Tailwind's browser build, Supabase calls
-replaced by modules). With every built-in module enabled `skill_info()` lists
+replaced by modules; a Next.js export from Rocket.new or Anything keeps its
+client, rebuilt as a `react-ts` app, and its server code stays behind). With every built-in module enabled `skill_info()` lists
 14 skills: `auth, email, forms, data, proxy, files, sync, oidc, webhooks, debug,
 port-app, port-artifact, start, ui` (plus `hello` and the opt-in `acmecrm` in the dev
 stack).

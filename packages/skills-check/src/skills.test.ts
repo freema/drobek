@@ -134,6 +134,12 @@ describe('skill port-app', () => {
     expect(port.content).toContain('ONLY when the user explicitly asks');
     expect(port.content).toContain('Next.js');
   });
+
+  it('names the closing builders and rebuilds a Next.js client on the modules', () => {
+    for (const from of ['Rocket.new', 'Anything', 'Flutter and Expo (React Native) apps do not port']) expect(port.content, from).toContain(from);
+    for (const row of ['`next/link`', '`app/api/**/route.*`', '`useUser`', '`useUpload`', '`/integrations/*`']) expect(port.content, row).toContain(row);
+    expect(port.content).toContain('no server runs here');
+  });
 });
 
 describe('the format rules are real (a broken skill is caught)', () => {

@@ -1,5 +1,12 @@
 # Changelog — drobek (core)
 
+## v0.14.1 — 2026-12-06
+
+No migrations, no new env vars. Only the `port-app` skill and the docs that describe it change.
+
+### Changed
+- **`port-app` covers exports from Rocket.new and Anything** (NSO-799): the skill names both builders, says at once what does not port (route handlers, server components and actions; Flutter and Expo apps) and maps the rest: Next.js pages to `react-router-dom` routes in a `react-ts` app, the queries of route handlers and server actions to `data` calls with the server's checks as collection `rules`, and the builder's runtime (its auth hook, upload helper, AI endpoints and platform env) to `auth`, `files` and a `proxy` upstream on the owner's own API key.
+
 ## v0.14.0 — 2026-11-24
 
 No migrations, no new env vars. Readiness lists five more warnings for HTML files; nothing that published before is blocked now.

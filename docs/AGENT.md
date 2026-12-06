@@ -295,7 +295,13 @@ with the `tailwind.config` colors and `@apply` rules in a
 `forms`, incoming webhooks `webhooks`; a public `import.meta.env.VITE_*`
 value becomes a constant, a secret the key of a proxy upstream. Build
 config, `.env`, server code and third-party scripts are not ported, and a
-Next.js, Remix or SvelteKit server part does not port at all. `task eval --
+Next.js, Remix or SvelteKit server part does not port at all. For a Next.js
+export from Rocket.new or Anything the skill rebuilds the client as a
+`react-ts` app: pages become `react-router-dom` routes, the queries of route
+handlers and server actions become `data` calls with the server's checks as
+collection `rules`, and the builder's runtime (its auth hook, upload helper
+and AI endpoints) becomes `auth`, `files` and a `proxy` upstream on the
+owner's own API key. Flutter and Expo apps do not port. `task eval --
 --only e` has a fresh agent port the Lovable-shaped fixture
 `tests-eval/fixtures/lovable-export`.
 
@@ -507,7 +513,8 @@ lines). `skill_info` serves two kinds:
   loop), `debug` (compile errors and `get_logs`), `ui` (Tailwind's browser
   build, layout, accessibility, forms), `port-artifact` (moving a Claude
   artifact to drobek), `port-app` (moving a Lovable, Bolt, v0 or Vite + React
-  project to drobek).
+  project to drobek, and rebuilding the client of a Next.js export from
+  Rocket.new or Anything).
 
 With every built-in module enabled `skill_info()` lists fourteen (plus `hello` and the
 opt-in `acmecrm` in the dev stack). `@drobek/skills-check` compiles and typechecks every code
