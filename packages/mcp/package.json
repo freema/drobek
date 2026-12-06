@@ -42,7 +42,7 @@
     "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^22",
     "react": "^19.0.0",
-    "react-router": "7.18.4",
+    "react-router": "7.18.7",
     "typescript": "^5.7.3",
     "vitest": "^3.0.7"
   },

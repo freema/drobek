@@ -1,8 +1,11 @@
 # Changelog — drobek (core)
 
-## v0.14.1 — 2026-12-06
+## v0.14.2 — 2026-12-06
 
-No migrations, no new env vars. Only the `port-app` skill and the docs that describe it change.
+The tag v0.14.1 was not released: its release gates refused two high-severity advisories published for `react-router` after v0.14.0; v0.14.2 carries the fix and is otherwise v0.14.1. No migrations, no new env vars.
+
+### Security
+- **`react-router` 7.18.7** (from 7.18.4, with `@react-router/dev`, `@react-router/express` and `@react-router/node`): closes GHSA-2rq8-3rm6-2w8f (denial of service through route-manifest path expansion while a document is rendered) and GHSA-qhgm-jj2j-75wj (prototype pollution in the vendored turbo-stream deserializer), both fixed in 7.18.5.
 
 ### Changed
 - **`port-app` covers exports from Rocket.new and Anything** (NSO-799): the skill names both builders, says at once what does not port (route handlers, server components and actions; Flutter and Expo apps) and maps the rest: Next.js pages to `react-router-dom` routes in a `react-ts` app, the queries of route handlers and server actions to `data` calls with the server's checks as collection `rules`, and the builder's runtime (its auth hook, upload helper, AI endpoints and platform env) to `auth`, `files` and a `proxy` upstream on the owner's own API key.
