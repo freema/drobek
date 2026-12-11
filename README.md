@@ -75,6 +75,10 @@ for more examples.
    ```
 
 3. Open the preview, ask for changes, then ask the agent to publish when ready.
+4. Before sharing, open the published URL in a fresh browser profile. Check
+   the address, the first screen, and a link you expect visitors to follow.
+   You can keep the preview open and check an accessible deployment in
+   [a separate Chrome desktop in your browser](https://cloudbrowser.tv/browser-in-browser).
 
 Apps run in the browser. Their backend comes from installed platform
 modules; arbitrary app server code and per-app `npm install` are outside
