@@ -3,6 +3,7 @@
  * lives in ./login.server.ts; the loader/action types are imported type-only
  * so nothing server-side ever reaches the browser bundle.
  */
+import { useEffect } from 'react';
 import {
   Form,
   useActionData,
@@ -16,6 +17,23 @@ export function meta() {
   return [{ title: 'Sign in — drobek' }];
 }
 
+/**
+ * Loads the human check's script once the page has hydrated, so the element
+ * it fills is already React's own and hydration never removes what the
+ * script rendered. A fresh script element on every mount renders the check
+ * again after a client-side navigation back to /login.
+ */
+function useHumanCheckScript(src: string | null): void {
+  useEffect(() => {
+    if (!src) return;
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    document.head.appendChild(script);
+    return () => script.remove();
+  }, [src]);
+}
+
 const divider = { display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '1.25rem 0 0' } as const;
 const dividerLine = { flex: 1, height: 1, background: 'var(--drobek-line)' } as const;
 
@@ -25,6 +43,7 @@ export default function LoginRoute() {
   const nav = useNavigation();
   const submitting = nav.state !== 'idle';
   const error = actionData?.error ?? googleError;
+  useHumanCheckScript(humanCheck?.scriptSrc ?? null);
 
   return (
     <PlatformPage page="login">
@@ -62,10 +81,13 @@ export default function LoginRoute() {
           className="drobek-input"
         />
         {humanCheck ? (
-          <>
-            <script src={humanCheck.scriptSrc} async defer />
-            <div className={humanCheck.className} {...humanCheck.attributes} style={{ margin: '0.75rem 0' }} data-testid="login-human-check" />
-          </>
+          <div
+            className={humanCheck.className}
+            {...humanCheck.attributes}
+            style={{ margin: '0.75rem 0' }}
+            data-testid="login-human-check"
+            dangerouslySetInnerHTML={{ __html: '' }}
+          />
         ) : null}
         <button type="submit" disabled={submitting} className="drobek-button drobek-button-block">
           {submitting ? 'Sending…' : 'Send code'}

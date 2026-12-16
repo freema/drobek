@@ -1,5 +1,12 @@
 # Changelog — drobek (core)
 
+## v0.15.1 — 2026-12-16
+
+No migrations, no new env vars.
+
+### Fixed
+- **The human check on `/login` renders on every load** (NSO-803): its script ran before React hydrated the page, and hydration removed the widget it had drawn, so the form sometimes showed no check and every code request was refused. The script now loads after hydration and React leaves the widget's element alone.
+
 ## v0.15.0 — 2026-12-16
 
 No migrations. New env vars: `HUMAN_CHECK` (unset = no check, as before) and `HUMAN_CHECK_TIMEOUT_MS` (5000). Two production defaults are lower: `OTP_IP_DAILY_LIMIT` 20 → 10 and `OTP_GLOBAL_HOURLY_MAX` 100 → 20; an operator who set them keeps their values.
