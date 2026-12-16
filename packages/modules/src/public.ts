@@ -142,6 +142,8 @@ export {
   type ModuleEmailTransport,
 } from '@drobek/email';
 export { ERROR_REPORTER_SLOT, defineErrorReporter, errorReporterSchema } from './error-reporter-slot.js';
+export { HUMAN_CHECK_SLOT, defineHumanCheck, humanCheckSchema } from './human-check-slot.js';
+export { HUMAN_CHECK_API_VERSION, type HumanCheck, type HumanCheckContext, type HumanCheckWidget } from '@drobek/core';
 export {
   ERROR_REPORTER_API_VERSION,
   type ErrorReportContext,

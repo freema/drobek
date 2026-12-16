@@ -23,7 +23,8 @@ vi.mock('../session.server.js', () => ({
 import type { ActionFunctionArgs } from 'react-router';
 import { createHash } from 'node:crypto';
 import { consumeEmailLoginCode } from '../email-code.server.js';
-import { action } from './login.server.js';
+import { installHumanCheck } from '@drobek/core';
+import { action, loader } from './login.server.js';
 
 const IP = '203.0.113.9';
 const SEND_FAILED = 'We could not send the email. Please try again in a moment.';
@@ -46,19 +47,19 @@ function transport(failures: number): { outbox: string[] } {
   return { outbox };
 }
 
-function loginRequest(email: string): ActionFunctionArgs {
+function loginRequest(email: string, extra: Record<string, string> = {}): ActionFunctionArgs {
   const request = new Request('http://localhost/login', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-real-ip': IP },
-    body: new URLSearchParams({ email }).toString(),
+    body: new URLSearchParams({ email, ...extra }).toString(),
   });
   return { request, params: {}, context: {} } as unknown as ActionFunctionArgs;
 }
 
 /** The redirect target, or the HTTP status and message of the form error. */
-async function submit(email: string): Promise<{ redirect: string } | { status: number; error: string }> {
+async function submit(email: string, extra: Record<string, string> = {}): Promise<{ redirect: string } | { status: number; error: string }> {
   try {
-    const res = (await action(loginRequest(email))) as { data: { error: string }; init: { status: number } };
+    const res = (await action(loginRequest(email, extra))) as { data: { error: string }; init: { status: number } };
     return { status: res.init.status, error: res.data.error };
   } catch (thrown) {
     if (!(thrown instanceof Response)) throw thrown;
@@ -126,6 +127,31 @@ describe('POST /login — a mail outage (production defaults: 3 codes per addres
     await new Promise((r) => setTimeout(r, 2));
     expect(await submit(email)).toEqual({ redirect: `/login/verify?${new URLSearchParams({ email })}` });
     expect(mail.outbox).toHaveLength(3);
+  });
+});
+
+describe('POST /login with a human check (HUMAN_CHECK)', () => {
+  afterEach(() => installHumanCheck(null));
+
+  it('the page gets the widget; no or a wrong token sends nothing, a good one sends the code', async () => {
+    installHumanCheck(
+      {
+        id: 'probe',
+        label: 'Probe',
+        widget: () => ({ scriptSrc: 'https://check.example.com/api.js', className: 'probe', tokenField: 'probe-token' }),
+        verify: async ({ token }) => token === 'good',
+      },
+      {}
+    );
+    const page = (await loader({ request: new Request('http://localhost/login'), params: {}, context: {} } as never)) as { humanCheck: unknown };
+    expect(page.humanCheck).toMatchObject({ tokenField: 'probe-token' });
+
+    const { outbox } = transport(0);
+    expect(await submit('bot@example.com')).toMatchObject({ status: 400 });
+    expect(await submit('bot@example.com', { 'probe-token': 'forged' })).toMatchObject({ status: 400 });
+    expect(outbox).toHaveLength(0);
+    expect(await submit('person@example.com', { 'probe-token': 'good' })).toEqual({ redirect: '/login/verify?email=person%40example.com' });
+    expect(outbox).toHaveLength(1);
   });
 });
 

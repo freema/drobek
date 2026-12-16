@@ -32,6 +32,7 @@ import {
 import { z, type ZodType } from 'zod';
 import type { AnyModule, ModuleSlot } from './contract.js';
 import { ModuleLoadError } from './errors.js';
+import { HUMAN_CHECK_CORE_SLOT, HUMAN_CHECK_SLOT } from './human-check-slot.js';
 
 export const ERROR_REPORTER_SLOT = 'errors.reporter';
 
@@ -71,6 +72,7 @@ export const CORE_SLOTS: Readonly<Record<string, ModuleSlot>> = Object.freeze({
       'Where the server reports its errors besides the log (an incident webhook, a log service, …), chosen with ERROR_REPORTER=<id>: report(event, { secrets, signal }). Secrets are the operator env vars it declares.',
     operatorOnly: true,
   },
+  [HUMAN_CHECK_SLOT]: HUMAN_CHECK_CORE_SLOT,
 });
 
 /** Every active module's `errors.reporter` contribution with its module (already checked against the slot at load). */

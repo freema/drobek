@@ -567,17 +567,19 @@ server with `DROBEK_MODULE_<NAME>_DEFAULTS`), access rules, secrets (names
 only), env-named limits, its own error codes, its own tables and migrations,
 and a skill the agent reads with `skill_info` — left out only by an
 operator-only module, of which nothing reaches apps (it contributes to
-`operatorOnly` slots such as `errors.reporter` and `email.transport`): agents
+`operatorOnly` slots such as `errors.reporter`, `login.check` and `email.transport`): agents
 and app owners never see it, `/api/version` marks it `operatorOnly`.
 Modules extend each other through typed **slots**: a host module declares
 one with a zod schema, other modules contribute values, checked at start and
 read with `contributions(slot)` (a host may `compose` its config schema,
-confirm rules and secrets from the contributions at start). Core itself hosts one
-slot, `errors.reporter`: where server errors go besides the log (an incident
+confirm rules and secrets from the contributions at start). Core itself hosts two
+slots. `errors.reporter`: where server errors go besides the log (an incident
 webhook, a log service, …), chosen with `ERROR_REPORTER=<id>` and fed by `reportError`
 (`@drobek/core`) from the central error points — a 5xx, a module route
 throw, a failed module job or e-mail send, a start-up failure, an error
-nothing caught. Built in: `auth`
+nothing caught. `login.check`: a human check on the dashboard's `/login`,
+chosen with `HUMAN_CHECK=<id>` — the form renders its widget and the OTP
+guard (`@drobek/auth`) sends a sign-in code only after it accepts the token. Built in: `auth`
 (end-user sign-in by e-mailed code, plus the sign-in providers other
 modules contribute to its `auth.provider` slot, and the `auth.signedIn`
 observers told of every sign-in), `email` (notifications to the app's owners,

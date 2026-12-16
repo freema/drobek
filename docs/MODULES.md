@@ -480,7 +480,7 @@ The contract fields of 1.2 (additive: a module declaring `'^1.1'` loads unchange
 | `dashboard.title` / `dashboard.description` | the module's name for people and one line under it, for the app's owner — the dashboard shows "Scheduled imports (sync)" and the description in place of "Use when …" (written for agents). The `name` stays the identifier in URLs, the config key, MCP and `skill_info`. One line each (trimmed, no line break or control character), 1–60 / 1–200 characters, else the start is refused; a server that predates them ignores both |
 | `ConfigFieldMeta` | the keywords the dashboard's config form reads from a `configSchema` field (zod `.meta()`): `title`, `description`, `x-drobek-choices`, `x-drobek-min-interval` — [Choices of a config field](#choices-of-a-config-field-x-drobek-choices); `x-drobek-rule`, `x-drobek-unit`, `x-drobek-default-limit`, `x-drobek-hidden`, `x-drobek-order` — [How a config field is shown](#how-a-config-field-is-shown). Presentation only |
 | `OperatorModule` | a module declared without `skill` (`defineModule` types it `OperatorModule`; `DrobekModule` keeps `skill` required) — allowed only without an app surface ([Operator-only modules](#operator-only-modules)); a server that predates it refuses a module without a skill (`skill.useWhen is required`) |
-| `ModuleSlot.operatorOnly` | `true` on a slot whose contributions configure the server, not apps (the core-hosted `errors.reporter`, `email`'s `email.transport`): a module contributing only to such slots needs no skill. Default `false`; anything but a boolean refuses the start |
+| `ModuleSlot.operatorOnly` | `true` on a slot whose contributions configure the server, not apps (the core-hosted `errors.reporter` and `login.check`, `email`'s `email.transport`): a module contributing only to such slots needs no skill. Default `false`; anything but a boolean refuses the start |
 
 The contract fields of 1.3 (additive: a module declaring `'^1.1'` or `'^1.2'` loads unchanged):
 
@@ -505,8 +505,8 @@ That is allowed only while nothing of it reaches apps:
   `upstreams`, `sync`, `webhooks`), no `availability: 'opt-in'`, no `dashboard.editor`,
   no `scope: 'app'` job, no `compose`;
 - every slot it declares and every slot it contributes to is
-  `operatorOnly` — the core-hosted `errors.reporter` and the `email`
-  module's `email.transport` are; `auth.provider`, `auth.signedIn` and
+  `operatorOnly` — the core-hosted `errors.reporter` and `login.check` and
+  the `email` module's `email.transport` are; `auth.provider`, `auth.signedIn` and
   `hello.greeter` are not.
 
 `limits`, `migrations`, `hooks`, `requires`, server jobs and
@@ -1235,6 +1235,75 @@ export default defineModule({
 - **Secrets** are server-level, as for e-mail transports: env var names in
   `secrets`, values in `ctx.secrets`, never module secrets of the dashboard,
   never over MCP, never logged.
+
+### Human checks from modules
+
+The dashboard's `/login` sends a sign-in code to any address typed into it,
+so a bot can make the server mail strangers — and get the sending mailbox
+suspended for spam. The per-IP and per-address limits slow a bot down; a
+human check stops one. Core hosts the `login.check` slot (no module named
+`login` may exist), `operatorOnly`, so a check module needs no skill and
+nothing else in `DROBEK_MODULES`:
+
+```ts
+import { defineHumanCheck, defineModule, HUMAN_CHECK_SLOT, z } from '@drobek/modules';
+
+export default defineModule({
+  name: 'robotcheck',
+  version: '1.0.0',
+  configSchema: z.object({}),
+  configDefaults: {},
+  contributes: {
+    [HUMAN_CHECK_SLOT]: defineHumanCheck({
+      apiVersion: 1,
+      id: 'robotcheck',
+      label: 'Robot check',
+      secrets: ['ROBOTCHECK_SECRET'],
+      publicEnv: ['ROBOTCHECK_SITE_KEY'],
+      widget: (env) => ({
+        scriptSrc: 'https://check.example.com/api.js',
+        className: 'robot-check',
+        attributes: { 'data-sitekey': env.ROBOTCHECK_SITE_KEY },
+        tokenField: 'robot-token',
+      }),
+      async verify({ token, ip }, { secrets, signal }) {
+        const res = await fetch('https://check.example.com/verify', {
+          method: 'POST',
+          body: new URLSearchParams({ secret: secrets.ROBOTCHECK_SECRET, token, ...(ip ? { ip } : {}) }),
+          signal,
+        });
+        return res.ok && (await res.json()).success === true;
+      },
+    }),
+  },
+});
+```
+
+- **Selection.** `HUMAN_CHECK=<id>` turns the contribution with that id on;
+  unset or empty, `/login` has no check. The server refuses to start when no
+  active module contributes the id, an env var of `secrets` or `publicEnv`
+  is unset, the widget is invalid, or two contributions take one id.
+- **The widget.** `widget(publicEnv)` runs once at start with the values of
+  the `publicEnv` vars (they end up in the page — never put a secret there).
+  `/login` loads `scriptSrc` (an https URL) and renders
+  `<div class=className …attributes>` (`data-*` only) inside the form; the
+  script puts its token into the form field `tokenField`. With a check the
+  form posts as a full page load, so a used token never stays in the page.
+  The dashboard sends no Content-Security-Policy, so the script needs no
+  allow-list.
+- **The check.** After the per-IP limits and before any per-address work,
+  the OTP guard calls `verify({ token, ip }, { secrets, signal })` (`ip` is
+  the client IP under `TRUST_PROXY`, or undefined). `false`, a throw, a
+  missing or oversized token, or a run past `HUMAN_CHECK_TIMEOUT_MS`
+  (default 5000, `signal` aborts) refuses the code with a 400 that asks the
+  user to complete the check — fail-closed: an outage of the check's
+  provider leaves the e-mail sign-in down (Google sign-in, when configured,
+  keeps working). The check guards only the public sign-in form: the codes
+  a signed-in user requests (account deletion, a new e-mail) and the `auth`
+  module's end-user codes have their own limits.
+- **Secrets** are server-level, as for error reporters: env var names in
+  `secrets`, values in `ctx.secrets`, never logged (redacted from the
+  warning a failed `verify` logs).
 
 ## Per-app configuration
 

@@ -99,6 +99,7 @@ import type {
 import { asObject, asPending, readConfigRow, readConfigRows, withLockedConfig, type PendingChange } from './configs.server.js';
 import { installModuleEmailTransport } from './email-transport-slot.js';
 import { CORE_SLOTS, installModuleErrorReporter } from './error-reporter-slot.js';
+import { installModuleHumanCheck } from './human-check-slot.js';
 import { assertSignInSender, capEmailText, emailKind, redactAddresses, resolveRecipients, sanitizeSubject } from './email.js';
 import {
   CORE_ERROR_CODES,
@@ -2523,6 +2524,7 @@ export async function loadModuleRuntime(opts: LoadRuntimeOptions = {}): Promise<
   const authority = endUserAuthorityOf(modules);
   installModuleEmailTransport(modules, env, log);
   installModuleErrorReporter(modules, env, log);
+  installModuleHumanCheck(modules, env, log);
 
   if (env.DROBEK_MIGRATE_ON_START !== '0') {
     for (const m of modules) {

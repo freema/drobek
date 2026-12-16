@@ -2717,6 +2717,56 @@ declare function perIpLimitKey(ip: string | null | undefined, bucket: string, lo
 }
 
 /**
+ * The human check on the dashboard's /login: a challenge a platform module
+ * contributes to the core-hosted `login.check` slot, chosen with
+ * HUMAN_CHECK=<its id>. Without one the form sends codes as before.
+ *
+ * The module describes a widget (a script the page loads and the element it
+ * turns into the challenge; the script puts a token into a form field) and
+ * a `verify` the OTP guard calls before any per-address work. Its secrets
+ * and the values it shows in the page (`publicEnv`, e.g. a site key) are
+ * operator env vars, read once at start. A check that throws, times out
+ * (HUMAN_CHECK_TIMEOUT_MS) or answers false refuses the code: the mailbox
+ * is worth more than one sign-in that has to be retried.
+ */
+
+
+declare const HUMAN_CHECK_API_VERSION = 1;
+
+/** What /login renders: `<script src=scriptSrc async>` and `<div class=className …attributes>` inside the form. */
+interface HumanCheckWidget {
+  /** An https URL. */
+  scriptSrc: string;
+  className: string;
+  /** `data-*` attributes of the element. */
+  attributes?: Record<string, string>;
+  /** The form field the script fills with the token. */
+  tokenField: string;
+}
+
+interface HumanCheckContext {
+  /** The values of the env vars the check declared in `secrets`. Never log them. */
+  secrets: Readonly<Record<string, string>>;
+  /** Aborted after HUMAN_CHECK_TIMEOUT_MS: pass it to `fetch`. */
+  signal: AbortSignal;
+}
+
+interface HumanCheck {
+  apiVersion?: typeof HUMAN_CHECK_API_VERSION;
+  /** `HUMAN_CHECK_ID_RE`; unique within the slot. */
+  id: string;
+  /** The provider's name for logs and docs (1–40 characters). */
+  label: string;
+  /** Server-only operator env vars (UPPER_SNAKE). */
+  secrets?: string[];
+  /** Operator env vars the widget may show in the page (UPPER_SNAKE). */
+  publicEnv?: string[];
+  widget(publicValues: Readonly<Record<string, string>>): HumanCheckWidget;
+  /** True when the token proves a person solved the challenge. */
+  verify(input: { token: string; ip: string | undefined }, ctx: HumanCheckContext): Promise<boolean>;
+}
+
+/**
  * What stored bytes ARE, decided from their first bytes — never from a
  * client's Content-Type or a file name. PURE, shared by the files module
  * (end-user uploads) and app assets (@drobek/apps), so both refuse
@@ -3292,6 +3342,37 @@ declare function defineErrorReporter(reporter: ErrorReporter): ErrorReporter;
 declare const errorReporterSchema: ZodType<ErrorReporter>;
 
 /**
+ * The `login.check` slot: a human check (a CAPTCHA-style challenge) on the
+ * dashboard's /login as a module. Core hosts the slot (no module named
+ * `login` exists: the name is reserved), so a check module needs nothing
+ * else in DROBEK_MODULES. Core selects the contribution whose id HUMAN_CHECK
+ * names and installs it into @drobek/core: /login renders its widget and the
+ * sign-in code goes out only after `verify` accepts the token.
+ *
+ *   export default defineModule({
+ *     name: 'robotcheck', …,
+ *     contributes: {
+ *       'login.check': defineHumanCheck({
+ *         apiVersion: 1, id: 'robotcheck', label: 'Robot check',
+ *         secrets: ['ROBOTCHECK_SECRET'], publicEnv: ['ROBOTCHECK_SITE_KEY'],
+ *         widget: (env) => ({ scriptSrc: 'https://…/api.js', className: 'robot-check',
+ *           attributes: { 'data-sitekey': env.ROBOTCHECK_SITE_KEY }, tokenField: 'robot-token' }),
+ *         async verify({ token, ip }, { secrets, signal }) { … },
+ *       }),
+ *     },
+ *   });
+ *
+ * Secrets and public values are operator env vars only. The slot is
+ * `operatorOnly`: a check module needs no skill.
+ */
+
+declare const HUMAN_CHECK_SLOT = "login.check";
+/** Type a human check contribution (identity at run time). */
+declare function defineHumanCheck(check: HumanCheck): HumanCheck;
+/** The `login.check` slot's schema (unknown keys kept). */
+declare const humanCheckSchema: ZodType<HumanCheck>;
+
+/**
  * The ONE error shape every module route answers with:
  *   `{ error, message, details?, hint }` + an HTTP status.
  * `hint` links the agent to the documentation — by default the module's own
@@ -3396,5 +3477,5 @@ declare const loadModules: typeof loadModules$1;
 /** @deprecated Import `buildSdk` from `@drobek/modules/testing`; this re-export goes away in the next major version. */
 declare const buildSdk: typeof buildSdk$1;
 
-export { AUTH_PROVIDER_API_VERSION, AUTH_PROVIDER_ID_RE, AUTH_RESERVED_CONFIG_KEYS, CORE_ERROR_CODES, EMAIL_PROVIDER_ID, EMAIL_SEND_ERROR_CODES, EMAIL_TRANSPORT_API_VERSION, EMAIL_TRANSPORT_SLOT, ERROR_REPORTER_API_VERSION, ERROR_REPORTER_SLOT, EmailSendError, JOB_MAX_INTERVAL_MS, JOB_MIN_INTERVAL_MS, JOB_NAME_RE, MODULE_CONTRACT_VERSION, MODULE_ERROR_CODES, MODULE_ERROR_CODE_RE, MODULE_NAME_RE, ModuleError, RECORDS_IMPORT_MAX_ROWS, RULE_TOKENS, SLOT_NAME_RE, authIdentitySchema, authProviderSchema, authSignedInObserverSchema, buildSdk, decideAccess, defineAuthProvider, defineEmailTransport, defineErrorReporter, defineModule, defineSignInObserver, emailTransportSchema, errorReporterSchema, hasControlBytes, isDefinedModule, isModuleError, isValidRule, issuePaths, loadModules, looksLikeSvg, moduleNotEnabled, normalizeConfirmItems, parseJobInterval, parseRule, perIpLimitKey, respond, ruleIsPublic, skillHint, sniffSignature };
-export type { AccessDecision, AnyModule, AppJob, AppJobContext, AuthIdentity, AuthProvider, AuthProviderBeginInput, AuthProviderBeginResult, AuthProviderCallbackInput, AuthProviderSecretDoc, AuthProviderSecrets, AuthSignInEvent, AuthSignedInObserver, ComposedModuleParts, ConfigChoices, ConfigFieldMeta, ConfigRulePrincipal, ConfigUnit, ConfirmContext, ConfirmItem, ConfirmRole, ConfirmedContext, DB, DrobekModule, EmailKind, EmailMessage, EmailRecipient, EmailSendErrorCode, EmailTransportContext, EmailTransportMessage, EndUser, EndUserAuthority, EndUserCallbackApp, EndUserCallbackInput, EndUserCallbackResult, EndUserListQuery, EndUserPage, EndUserRecord, ErrorReportContext, ErrorReportEvent, ErrorReportKind, ErrorReporter, ErrorReporterContext, FilesAuthority, HookApp, JobContextBase, JobInterval, Limits, Logger, MailAuthority, MailEnvelope, MailPrepareInput, ModuleAppView, ModuleAvailability, ModuleComposeInput, ModuleContext, ModuleDashboard, ModuleDashboardEditor, ModuleEmailTransport, ModuleErrorBody, ModuleErrorCode, ModuleErrorDoc, ModuleHooks, ModuleJob, ModuleLimit, ModuleMigrations, ModuleRequest, ModuleResponse, ModuleRouter, ModuleSdk, ModuleSecretDoc, ModuleServices, ModuleSkill, ModuleSlot, OperatorModule, OwnerFile, OwnerFilesPage, OwnerSubmission, OwnerView, Principal, RateLimitResult, RecordsAuthority, RecordsCollection, RecordsImportOptions, RecordsImportResult, RecordsPage, RecordsQuery, RecordsUpdateOptions, RecordsView, RouteHandler, RouteOptions, RouteRateLimit, Rule, ServerJob, ServerJobContext, SniffedType, SubmissionsAuthority, SubmissionsPage, SubmissionsQuery, SyncAuthority, SyncRun, SyncSourceState, UploadedFile, UpstreamRequest, UpstreamResponse, UpstreamsAuthority, WebhookDelivery, WebhookDeliveryStatus, WebhookEndpointState, WebhooksAuthority };
+export { AUTH_PROVIDER_API_VERSION, AUTH_PROVIDER_ID_RE, AUTH_RESERVED_CONFIG_KEYS, CORE_ERROR_CODES, EMAIL_PROVIDER_ID, EMAIL_SEND_ERROR_CODES, EMAIL_TRANSPORT_API_VERSION, EMAIL_TRANSPORT_SLOT, ERROR_REPORTER_API_VERSION, ERROR_REPORTER_SLOT, EmailSendError, HUMAN_CHECK_API_VERSION, HUMAN_CHECK_SLOT, JOB_MAX_INTERVAL_MS, JOB_MIN_INTERVAL_MS, JOB_NAME_RE, MODULE_CONTRACT_VERSION, MODULE_ERROR_CODES, MODULE_ERROR_CODE_RE, MODULE_NAME_RE, ModuleError, RECORDS_IMPORT_MAX_ROWS, RULE_TOKENS, SLOT_NAME_RE, authIdentitySchema, authProviderSchema, authSignedInObserverSchema, buildSdk, decideAccess, defineAuthProvider, defineEmailTransport, defineErrorReporter, defineHumanCheck, defineModule, defineSignInObserver, emailTransportSchema, errorReporterSchema, hasControlBytes, humanCheckSchema, isDefinedModule, isModuleError, isValidRule, issuePaths, loadModules, looksLikeSvg, moduleNotEnabled, normalizeConfirmItems, parseJobInterval, parseRule, perIpLimitKey, respond, ruleIsPublic, skillHint, sniffSignature };
+export type { AccessDecision, AnyModule, AppJob, AppJobContext, AuthIdentity, AuthProvider, AuthProviderBeginInput, AuthProviderBeginResult, AuthProviderCallbackInput, AuthProviderSecretDoc, AuthProviderSecrets, AuthSignInEvent, AuthSignedInObserver, ComposedModuleParts, ConfigChoices, ConfigFieldMeta, ConfigRulePrincipal, ConfigUnit, ConfirmContext, ConfirmItem, ConfirmRole, ConfirmedContext, DB, DrobekModule, EmailKind, EmailMessage, EmailRecipient, EmailSendErrorCode, EmailTransportContext, EmailTransportMessage, EndUser, EndUserAuthority, EndUserCallbackApp, EndUserCallbackInput, EndUserCallbackResult, EndUserListQuery, EndUserPage, EndUserRecord, ErrorReportContext, ErrorReportEvent, ErrorReportKind, ErrorReporter, ErrorReporterContext, FilesAuthority, HookApp, HumanCheck, HumanCheckContext, HumanCheckWidget, JobContextBase, JobInterval, Limits, Logger, MailAuthority, MailEnvelope, MailPrepareInput, ModuleAppView, ModuleAvailability, ModuleComposeInput, ModuleContext, ModuleDashboard, ModuleDashboardEditor, ModuleEmailTransport, ModuleErrorBody, ModuleErrorCode, ModuleErrorDoc, ModuleHooks, ModuleJob, ModuleLimit, ModuleMigrations, ModuleRequest, ModuleResponse, ModuleRouter, ModuleSdk, ModuleSecretDoc, ModuleServices, ModuleSkill, ModuleSlot, OperatorModule, OwnerFile, OwnerFilesPage, OwnerSubmission, OwnerView, Principal, RateLimitResult, RecordsAuthority, RecordsCollection, RecordsImportOptions, RecordsImportResult, RecordsPage, RecordsQuery, RecordsUpdateOptions, RecordsView, RouteHandler, RouteOptions, RouteRateLimit, Rule, ServerJob, ServerJobContext, SniffedType, SubmissionsAuthority, SubmissionsPage, SubmissionsQuery, SyncAuthority, SyncRun, SyncSourceState, UploadedFile, UpstreamRequest, UpstreamResponse, UpstreamsAuthority, WebhookDelivery, WebhookDeliveryStatus, WebhookEndpointState, WebhooksAuthority };

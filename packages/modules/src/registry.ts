@@ -71,7 +71,7 @@ import { SECRET_NAME_RE } from './secrets.server.js';
 import { toPath } from './sdk-build.js';
 
 /** Names a module may not take (path segments of `/__drobek/…`, and `errors`, the prefix of a slot core hosts). */
-export const RESERVED_MODULE_NAMES = new Set(['sdk', 'v1', 'drobek', 'internal', 'errors']);
+export const RESERVED_MODULE_NAMES = new Set(['sdk', 'v1', 'drobek', 'internal', 'errors', 'login']);
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]*$/;

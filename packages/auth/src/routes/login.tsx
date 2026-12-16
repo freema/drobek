@@ -20,7 +20,7 @@ const divider = { display: 'flex', alignItems: 'center', gap: '0.75rem', margin:
 const dividerLine = { flex: 1, height: 1, background: 'var(--drobek-line)' } as const;
 
 export default function LoginRoute() {
-  const { googleEnabled, googleError, docsUrl, accountDeleted } = useLoaderData<typeof loader>();
+  const { googleEnabled, googleError, docsUrl, accountDeleted, humanCheck } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const nav = useNavigation();
   const submitting = nav.state !== 'idle';
@@ -47,7 +47,7 @@ export default function LoginRoute() {
         </div>
       ) : null}
 
-      <Form method="post">
+      <Form method="post" reloadDocument={humanCheck !== null}>
         <label htmlFor="email" className="drobek-label">
           Email
         </label>
@@ -61,6 +61,12 @@ export default function LoginRoute() {
           placeholder="you@example.com"
           className="drobek-input"
         />
+        {humanCheck ? (
+          <>
+            <script src={humanCheck.scriptSrc} async defer />
+            <div className={humanCheck.className} {...humanCheck.attributes} style={{ margin: '0.75rem 0' }} data-testid="login-human-check" />
+          </>
+        ) : null}
         <button type="submit" disabled={submitting} className="drobek-button drobek-button-block">
           {submitting ? 'Sending…' : 'Send code'}
         </button>

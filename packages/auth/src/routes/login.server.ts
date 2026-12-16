@@ -19,6 +19,7 @@ import {
 } from '../email-code.server.js';
 import { docPageUrl } from '@drobek/agent-dx';
 import { isGoogleLoginEnabled } from '../google-oauth.server.js';
+import { humanCheckToken, humanCheckWidget } from '@drobek/core';
 import {
   chargeOtpSent,
   guardOtpRequest,
@@ -56,6 +57,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       url.searchParams.get('error') === 'google' ? GENERIC_GOOGLE_ERROR : null,
     // The redirect after /me/delete.
     accountDeleted: url.searchParams.get('deleted') === 'account',
+    humanCheck: humanCheckWidget(),
   };
   if (returnTo) {
     return data(body, {
@@ -86,10 +88,10 @@ export async function action({ request }: ActionFunctionArgs) {
 
   const ip = getClientIp(request);
 
-  // Layered protection: kill switch → per-IP → per-email → global brake.
+  // Layered protection: kill switch → per-IP → human check → per-email → global brake.
   // The per-IP windows count this attempt; the address's hourly share and
   // the global brake count only a code that went out (chargeOtpSent below).
-  const decision = await guardOtpRequest({ ip, email });
+  const decision = await guardOtpRequest({ ip, email, human: { token: humanCheckToken(form) } });
   if (!decision.ok) {
     // Generic redirect to verify (anti-enumeration / dedup) — nothing new sent.
     if (decision.kind === 'redirect_verify') {

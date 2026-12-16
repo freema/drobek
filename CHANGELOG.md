@@ -1,5 +1,13 @@
 # Changelog — drobek (core)
 
+## v0.15.0 — 2026-12-16
+
+No migrations. New env vars: `HUMAN_CHECK` (unset = no check, as before) and `HUMAN_CHECK_TIMEOUT_MS` (5000). Two production defaults are lower: `OTP_IP_DAILY_LIMIT` 20 → 10 and `OTP_GLOBAL_HOURLY_MAX` 100 → 20; an operator who set them keeps their values.
+
+### Security
+- **A human check on the sign-in form, as a module** (NSO-803): `/login` mails a code to any address typed into it, and a bot on rotating proxies used that to mail strangers a few times a day, under every per-IP limit, until the sending mailbox was suspended for spam. Core now hosts the operator-only `login.check` slot: a module contributes a check (`widget(publicEnv)` → the script and element `/login` renders, `verify({ token, ip }, { secrets, signal })`), `HUMAN_CHECK=<id>` turns it on, and the OTP guard sends a code only after the check accepts the form's token: after the per-IP limits, before any per-address work. A missing or wrong token, a throw or a timeout refuses the code with a 400 that asks the user to complete the check. With a check the form posts as a full page load, so a used token never stays on the page. The server refuses to start on an unknown id, a missing env var of the check or an invalid widget. `docs/MODULES.md` "Human checks from modules".
+- **Lower sign-in code limits**: at most 10 code requests per client IP a day (was 20) and 20 codes an hour server-wide before sending pauses (was 100).
+
 ## v0.14.2 — 2026-12-06
 
 The tag v0.14.1 was not released: its release gates refused two high-severity advisories published for `react-router` after v0.14.0; v0.14.2 carries the fix and is otherwise v0.14.1. No migrations, no new env vars.

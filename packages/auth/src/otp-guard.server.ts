@@ -7,11 +7,11 @@
  * Check order (cheapest first, fail-fast):
  *   0. kill switch / global auto-pause
  *   1. per-IP short window   (default 5 / 15 min)
- *   2. per-IP daily window   (default 20 / 24 h)
- *      [CAPTCHA seam — see below]
+ *   2. per-IP daily window   (default 10 / 24 h)
+ *      human check            (HUMAN_CHECK, the dashboard login only — @drobek/core human-check)
  *   3. per-e-mail cooldown   (default 60 s between sends — double-click dedup)
  *   4. per-e-mail hourly     (default 3 codes sent / h)
- *   5. global hourly brake   (OTP_GLOBAL_HOURLY_MAX codes sent / h) → auto-pause + ALERT
+ *   5. global hourly brake   (default 20 codes sent / h) → auto-pause + ALERT
  *
  * No resolvable client IP (`ip` undefined — no trusted proxy header) → steps 1
  * and 2 are SKIPPED, never keyed on a shared `unknown` bucket: that
@@ -50,7 +50,7 @@
  * auto-pause.
  */
 import { createHash } from 'node:crypto';
-import { getRedis, peekFixedWindow, perIpLimitKey } from '@drobek/core';
+import { getRedis, peekFixedWindow, perIpLimitKey, verifyHumanCheck } from '@drobek/core';
 import { otpKeyPrefix, type OtpScope } from './email-code.server.js';
 import { logger, serializeError } from './logger.server.js';
 import { maskEmail } from './mask-email.js';
@@ -71,6 +71,8 @@ const MSG_PAUSED =
   'Email sign-in is temporarily unavailable. Please try again in a little while.';
 const MSG_IP = 'Too many attempts from this network. Please try again later.';
 const MSG_BUSY = 'Sign-in is temporarily unavailable. Please try again shortly.';
+const MSG_HUMAN =
+  'Complete the check above the button to show you are not a robot, then send the code again. If no check appears, reload the page.';
 
 /** Tunable limits — env-driven in production, injectable in unit tests. */
 export interface OtpGuardLimits {
@@ -90,16 +92,16 @@ function envInt(
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-/** Defaults: 5 / 15 min, 20 / 24 h, 3 / 1 h, 60 s, 100 / h. */
+/** Defaults: 5 / 15 min, 10 / 24 h, 3 / 1 h, 60 s, 20 / h. */
 export function otpGuardLimitsFromEnv(
   env: NodeJS.ProcessEnv = process.env
 ): OtpGuardLimits {
   return {
     ipShortLimit: envInt(env, 'OTP_IP_SHORT_LIMIT', 5),
-    ipDailyLimit: envInt(env, 'OTP_IP_DAILY_LIMIT', 20),
+    ipDailyLimit: envInt(env, 'OTP_IP_DAILY_LIMIT', 10),
     emailHourlyLimit: envInt(env, 'OTP_EMAIL_HOURLY_LIMIT', 3),
     emailCooldownMs: envInt(env, 'OTP_EMAIL_COOLDOWN_MS', 60_000),
-    globalHourlyMax: envInt(env, 'OTP_GLOBAL_HOURLY_MAX', 100),
+    globalHourlyMax: envInt(env, 'OTP_GLOBAL_HOURLY_MAX', 20),
   };
 }
 
@@ -214,6 +216,8 @@ interface OtpRequestArgs {
   limits?: OtpGuardLimits;
   /** undefined = the dashboard login; `eu:<app_id>` = one app's end users. */
   scope?: OtpScope;
+  /** The human check's token from the form (`humanCheckToken`); present = verify it when HUMAN_CHECK is set. */
+  human?: { token: string | null };
 }
 
 /**
@@ -250,9 +254,11 @@ async function decide(args: OtpRequestArgs, chargeIp: boolean): Promise<OtpGuard
       }
     }
 
-    // ── CAPTCHA seam ─────────────────────────────────────────────────────────
-    // A CAPTCHA check belongs here: after the cheap IP gates, before any per-e-mail work.
-    // ─────────────────────────────────────────────────────────────────────────
+    // Human check: after the cheap IP gates, before any per-e-mail work.
+    if (args.human && !(await verifyHumanCheck(args.human.token, ip))) {
+      logBlock('human_check', { ip, email, scope });
+      return { ok: false, kind: 'error', status: 400, reason: 'human_check', message: MSG_HUMAN };
+    }
 
     // 3. per-e-mail cooldown — atomic SET NX PX, claimed now so a double-click
     //    sends once. First of the e-mail checks.

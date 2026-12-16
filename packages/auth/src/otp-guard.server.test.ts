@@ -17,6 +17,7 @@ vi.mock('./logger.server.js', () => ({
   serializeError: (err: unknown) => ({ message: String(err) }),
 }));
 
+import { installHumanCheck } from '@drobek/core';
 import {
   chargeOtpRequest,
   chargeOtpSent,
@@ -295,6 +296,43 @@ describe('guardOtpRequest (strict defaults, injected)', () => {
   });
 });
 
+describe('human check (HUMAN_CHECK)', () => {
+  const check = {
+    id: 'probe',
+    label: 'Probe',
+    widget: () => ({ scriptSrc: 'https://check.example.com/api.js', className: 'probe', tokenField: 'probe-token' }),
+    verify: async ({ token }: { token: string }) => token === 'good',
+  };
+  afterEach(() => installHumanCheck(null));
+
+  it('a failed check refuses with 400 after the per-IP windows and claims no cooldown', async () => {
+    installHumanCheck(check, {});
+    const d = await guardOtpRequest({ ip: '10.0.0.9', email: 'h@example.com', limits: STRICT, human: { token: 'bad' } });
+    expect(d).toMatchObject({ ok: false, kind: 'error', status: 400, reason: 'human_check' });
+    const ok = await guardOtpRequest({ ip: '10.0.0.9', email: 'h@example.com', limits: STRICT, human: { token: 'good' } });
+    expect(ok).toEqual({ ok: true });
+  });
+
+  it('a missing token is refused; callers that pass no `human` are not checked', async () => {
+    installHumanCheck(check, {});
+    expect(await guardOtpRequest({ ip: '10.0.0.10', email: 'h2@example.com', limits: STRICT, human: { token: '' } })).toMatchObject({ reason: 'human_check' });
+    expect(await guardOtpRequest({ ip: '10.0.0.10', email: 'h2@example.com', limits: STRICT })).toEqual({ ok: true });
+  });
+
+  it('the per-IP windows still stop a bot before the check is asked', async () => {
+    let asked = 0;
+    installHumanCheck({ ...check, verify: async () => { asked += 1; return false; } }, {});
+    for (let i = 0; i < 5; i += 1) await guardOtpRequest({ ip: '10.0.0.11', email: `b${i}@example.com`, limits: STRICT, human: { token: 'x' } });
+    const d = await guardOtpRequest({ ip: '10.0.0.11', email: 'b9@example.com', limits: STRICT, human: { token: 'x' } });
+    expect(d).toMatchObject({ status: 429, reason: 'ip_short' });
+    expect(asked).toBe(5);
+  });
+
+  it('without a check installed, `human` changes nothing', async () => {
+    expect(await guardOtpRequest({ ip: '10.0.0.12', email: 'n@example.com', limits: STRICT, human: { token: null } })).toEqual({ ok: true });
+  });
+});
+
 describe('isOtpSendingPaused', () => {
   it('is not paused by default', async () => {
     expect(await isOtpSendingPaused()).toEqual({ paused: false });
@@ -303,7 +341,7 @@ describe('isOtpSendingPaused', () => {
 
 describe('otpGuardLimitsFromEnv', () => {
   it('falls back to the strict defaults when env is empty', () => {
-    expect(otpGuardLimitsFromEnv({} as NodeJS.ProcessEnv)).toEqual(STRICT);
+    expect(otpGuardLimitsFromEnv({} as NodeJS.ProcessEnv)).toEqual({ ...STRICT, ipDailyLimit: 10, globalHourlyMax: 20 });
   });
 
   it('reads overrides from env and ignores garbage values', () => {
@@ -319,7 +357,7 @@ describe('otpGuardLimitsFromEnv', () => {
       ipDailyLimit: 500,
       emailHourlyLimit: 50,
       emailCooldownMs: 5000,
-      globalHourlyMax: 100, // garbage → default
+      globalHourlyMax: 20, // garbage → default
     });
   });
 });

@@ -10,6 +10,21 @@ export { getRedis, healthRedisPing, closeRedis } from './redis.js';
 export { hitFixedWindow, peekFixedWindow, type FixedWindowHit, type FixedWindowRedis } from './fixed-window.js';
 export { perIpLimitKey } from './client-ip.js';
 export {
+  HUMAN_CHECK_API_VERSION,
+  HUMAN_CHECK_ID_RE,
+  humanCheckConfigError,
+  humanCheckId,
+  humanCheckToken,
+  humanCheckWidget,
+  installHumanCheck,
+  installedHumanCheckId,
+  missingHumanCheckEnv,
+  verifyHumanCheck,
+  type HumanCheck,
+  type HumanCheckContext,
+  type HumanCheckWidget,
+} from './human-check.js';
+export {
   createConsoleLogger,
   noopLogger,
   type Logger,

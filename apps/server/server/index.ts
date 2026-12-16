@@ -39,6 +39,7 @@ import {
   closeGracefully,
   createConsoleLogger,
   errorReporterConfigError,
+  humanCheckConfigError,
   installFatalErrorHandlers,
   reportError,
   secretsConfigError,
@@ -80,6 +81,7 @@ const configError =
   docsUrlConfigError(process.env) ??
   emailConfigError(process.env) ??
   errorReporterConfigError(process.env) ??
+  humanCheckConfigError(process.env) ??
   dbConfigError(process.env);
 if (configError) {
   console.error(configError);
