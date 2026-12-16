@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { APPS_URL_SCHEME, BASE_URL_WEB } from '../playwright.config';
 import { hostRequest, previewHost, urlOf, type Raw } from './helpers/apps-host';
-import { pollLoginCode, skipUnlessLocal } from './helpers/auth';
+import { pollLoginCode, sendCodeBody, skipUnlessLocal } from './helpers/auth';
 import { FULL_SCOPE, callTool, mcpClient, type McpClient } from './helpers/mcp';
 
 /**
@@ -44,7 +44,7 @@ function sdkHeaders(host: string, cookie?: string): Record<string, string> {
 
 /** send-code → the Mailpit code → verify on `host`: the cookie's value. */
 async function signIn(request: APIRequestContext, host: string, email: string): Promise<string> {
-  const sent = await hostRequest(host, '/__drobek/v1/auth/send-code', { method: 'POST', headers: sdkHeaders(host), body: JSON.stringify({ email }) });
+  const sent = await hostRequest(host, '/__drobek/v1/auth/send-code', { method: 'POST', headers: sdkHeaders(host), body: JSON.stringify(await sendCodeBody(host, email)) });
   expect(sent.status, sent.body).toBe(200);
   const code = await pollLoginCode(request, email);
   const verified = await hostRequest(host, '/__drobek/v1/auth/verify', { method: 'POST', headers: sdkHeaders(host), body: JSON.stringify({ email, code }) });

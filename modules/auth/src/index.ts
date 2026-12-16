@@ -5,7 +5,7 @@
  *   DROBEK_MODULES=auth   → this package (`modules/auth` in the drobek repo,
  *                           a dependency of the server).
  *
- *   /__drobek/v1/auth/send-code | verify | me | logout | providers | begin | complete
+ *   /__drobek/v1/auth/challenge | send-code | verify | me | logout | providers | begin | complete
  *   drobek.auth.me() / sendCode() / verify() / logout() / onChange() / providers() / signIn()
  *   import { LoginGate, useAuth } from 'drobek/auth'   (React, compiled into the app)
  *   config { allow: { emails, domains, anyone }, adminEmails, providers } —
@@ -81,7 +81,7 @@ export interface SignInMethod {
 export interface Api {
   /** The signed-in user of THIS host, or null. Also extends the 30-day session. */
   me(): Promise<User | null>;
-  /** E-mail a 6-digit code (valid 10 minutes). Rejects: email_not_allowed (403), rate_limited (429), provider_not_enabled (404, e-mail code off). */
+  /** E-mail a 6-digit code (valid 10 minutes). Rejects: email_not_allowed (403), rate_limited (429), provider_not_enabled (404, e-mail code off). Takes up to a few seconds: the page does an automatic check against bots first. */
   sendCode(email: string): Promise<{ sent: true; email: string; expires_in: number }>;
   /** Code → session cookie. Rejects: invalid_code (400), too_many_attempts (429), email_not_allowed (403). */
   verify(email: string, code: string): Promise<User>;
@@ -132,6 +132,11 @@ const AUTH_ERRORS: ModuleErrorDoc[] = [
     code: 'too_many_attempts',
     meaning: "HTTP 429. Five wrong codes were entered for this address; the code is dead.",
     fix: "Request a new code (drobek.auth.sendCode); <LoginGate> goes back to the e-mail step by itself.",
+  },
+  {
+    code: 'proof_required',
+    meaning: "HTTP 403. send-code was called without the automatic check a page does first (a raw `fetch`, a script), or with one that is too old or already used (details.reason 'stale').",
+    fix: "Call drobek.auth.sendCode(email) or use <LoginGate>: the SDK does the check, and repeats a stale one by itself.",
   },
   {
     code: 'provider_not_enabled',

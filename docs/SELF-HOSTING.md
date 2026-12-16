@@ -110,7 +110,7 @@ migration. Expected: `Container drobek-prod-postgres-1
 Healthy`, `…-redis-1 Healthy`, `…-drobek-1 Healthy`, `…-caddy-1 Healthy`.
 
 ```sh
-curl -s https://drobek.example.com/healthz      # → {"ok":true,"db":"up","redis":"up"}
+curl -s https://drobek.example.com/healthz      # → {"ok":true,"db":"up","redis":"up","mail":"up",…}
 curl -s https://drobek.example.com/api/version  # → {"name":"drobek","sha":"<commit>","version":"vX.Y.Z","commitTime":"…","startedAt":"…","modules":[…]}
 ```
 
@@ -409,7 +409,17 @@ its apps) at most `EMAIL_WORKSPACE_HOURLY_SHARE` percent of each (default
 class pauses for exactly `EMAIL_GLOBAL_PAUSE_MINUTES`, then starts a fresh
 hourly budget — notifications pausing never
 blocks sign-in — and the log gets an `email_global_pause` ALERT line (with
-`class`) — alert on it. The contract and the
+`class`) — alert on it.
+
+When the mail transport refuses every message (the provider disabled the
+account, a wrong password or API key), no code reaches anybody. The log then
+gets one `email_transport_down` ALERT line, the error reporter (if one is
+configured) one event of level `fatal`, both repeated at most once a day while
+it lasts, and `/healthz` answers `"mail":"down"`; its status stays 200, because
+restarting the container repairs nothing. The sign-in form tells people the
+problem is on your side and points to Google sign-in if it is on. The first
+message that goes out again clears all of it (`email_transport_up`). Alert on
+the line or on the field. The contract and the
 provider protocol are in [`MODULES.md`](./MODULES.md).
 
 Volumes (named `drobek-prod_<name>`):
@@ -492,6 +502,10 @@ limit marked *(plan)* can also come per workspace from the limits provider.
 | `OTP_IP_SHORT_LIMIT` / `OTP_IP_DAILY_LIMIT` | 5 per 15 min / 20 per 24 h | dashboard sign-in code requests per client IP (a request whose e-mail failed counts too); every `OTP_*` limit also holds for the codes that confirm an account deletion or a new sign-in e-mail, counted separately |
 | `OTP_EMAIL_HOURLY_LIMIT` / `OTP_EMAIL_COOLDOWN_MS` | 3 per hour / 60000 | codes sent per address, minimum gap per address. A send that failed costs the address nothing: once mail works again, the next request sends a code |
 | `OTP_GLOBAL_HOURLY_MAX` | 100 | codes sent per hour server-wide, then sending pauses (failed sends do not count) |
+| `OTP_NEW_NETWORK_HOURLY_MAX` / `OTP_NEW_NETWORK_DAILY_MAX` | 5 / 10 | sign-in codes per client network (IPv4 /24, IPv6 /64) to addresses the instance does not know: no account, no invite, and on an app host no account of the app and not named in its allowlist. Counted over the dashboard and every app together. At a cap the form answers exactly as if a code went out and the log gets one ALERT per window. People who sign up from one office or classroom share a network: raise both for such an event |
+| `OTP_NEW_HOURLY_MAX` / `OTP_NEW_DAILY_MAX` | 20 / 60 | the same codes in total, for the dashboard and for each app separately. Raise them before a launch that brings many new accounts |
+| `OTP_PROOF_BITS` / `OTP_PROOF_MIN_AGE_MS` | 17 / 2000 | the automatic check of every sign-in form: the proof-of-work the browser solves (leading zero bits, 1–24; each step doubles the work, 17 takes well under a second) and the shortest time between opening the form and a code being sent (0–60000) |
+| `EMAIL_DOMAIN_CHECK` | on in production | `off` = do not look up whether the domain of an address can receive mail before a sign-in code is sent. Needed when the users' mail domain exists only inside your network. A DNS failure never blocks a sign-in |
 | `OTP_VERIFY_IP_LIMIT` / `OTP_VERIFY_IP_WINDOW_S` | 30 / 900 | code checks per client IP per window (the per-code cap of 5 guesses always applies) |
 | `OTP_LOGIN_DISABLED` | 0 | `1` = kill switch: no sign-in codes are sent |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | optional Google sign-in for the dashboard (redirect URI `<PUBLIC_ORIGIN>/auth/google/callback`) |

@@ -44,9 +44,13 @@ export {
   isOtpSendingPaused,
   releaseOtpCooldown,
   logOtpSent,
+  timedSend,
+  waitLikeASend,
   type OtpGuardLimits,
   type OtpGuardDecision,
 } from './otp-guard.server.js';
+export { PROOF_TTL_MS, issueProofChallenge, redeemProof, type ProofResult } from './form-proof.server.js';
+export { isKnownAddress, rememberInvitedAddress } from './known-address.server.js';
 export {
   guardOtpVerify,
   otpVerifyLimitsFromEnv,

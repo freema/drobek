@@ -79,7 +79,7 @@ const config: KnipConfig = {
       // src/beacon-entry.ts is bundled by path into /__drobek/beacon.js. The
       // rest are public entry points: `exports` point at dist/, which knip
       // does not map back to the sources.
-      entry: ['src/beacon-entry.ts', 'src/index.ts', 'src/core.ts', 'src/beacon.ts'],
+      entry: ['src/beacon-entry.ts', 'src/index.ts', 'src/core.ts', 'src/beacon.ts', 'src/proof.ts'],
     },
 
     'packages/modules': {
@@ -174,8 +174,9 @@ const config: KnipConfig = {
       entry: ['proxy-echo.mjs', 'dns-mock.mjs', 'selfhost-rehearsal.mjs'],
       // fixtures/ holds an external module package the e2e stacks pack and
       // install into DROBEK_MODULES_DIR (`task module:fixture`,
-      // scripts/e2e-image.sh); never imported.
-      ignore: ['fixtures/**'],
+      // scripts/e2e-image.sh); never imported. sign-in-proof.d.mts: the types
+      // TypeScript picks up for an import of sign-in-proof.mjs.
+      ignore: ['fixtures/**', 'sign-in-proof.d.mts'],
     },
   },
 

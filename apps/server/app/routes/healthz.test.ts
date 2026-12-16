@@ -10,6 +10,9 @@ const MODULES = [
 ];
 vi.mock('@drobek/modules', () => ({ activeModules: async () => MODULES }));
 
+const mailTransportDown = vi.fn(async () => false);
+vi.mock('@drobek/email', () => ({ mailTransportDown: () => mailTransportDown() }));
+
 import { loader } from './healthz';
 
 describe('/healthz loader', () => {
@@ -18,7 +21,15 @@ describe('/healthz loader', () => {
     const res = await loader();
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await res.json()).toEqual({ ok: true, db: 'up', redis: 'up', modules: MODULES });
+    expect(await res.json()).toEqual({ ok: true, db: 'up', redis: 'up', mail: 'up', modules: MODULES });
+  });
+
+  it('mail: down shows, and leaves ok and the status alone', async () => {
+    runHealthChecks.mockResolvedValueOnce({ ok: true, db: 'up', redis: 'up' });
+    mailTransportDown.mockResolvedValueOnce(true);
+    const res = await loader();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, mail: 'down' });
   });
 
   it('returns 503 when a dependency is down', async () => {

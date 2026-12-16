@@ -22,7 +22,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
-import { logger, maskEmail, normalizeAuthEmail, personalInstance, serializeError } from '@drobek/auth';
+import { logger, maskEmail, normalizeAuthEmail, personalInstance, rememberInvitedAddress, serializeError } from '@drobek/auth';
 import { getRedis } from '@drobek/core';
 import { getDb, memberships } from '@drobek/db';
 import {
@@ -90,6 +90,8 @@ export async function createInvite(args: {
   );
   await redis.hset(inviteIndexKey(args.workspaceId), id, token);
   await redis.expire(inviteIndexKey(args.workspaceId), INVITE_TTL_SEC);
+  // The invited person signs in as a known address, not as a stranger's.
+  if (args.email) await rememberInvitedAddress(args.email, INVITE_TTL_SEC);
   // NOTE: the member.invite audit row is written by inviteMember (it knows the
   // actor and the surface), NOT here — createInvite stays a pure Redis helper
   // (unit-tested without a database).

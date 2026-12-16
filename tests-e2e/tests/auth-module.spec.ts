@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type BrowserContext } from '@playwright/test';
 import { APPS_URL_SCHEME, BASE_URL_WEB } from '../playwright.config';
 import { hostRequest, previewHost, urlOf, type Raw } from './helpers/apps-host';
-import { loginViaEmail, mailpitMessagesFor, pollLoginCode, skipUnlessLocal, uniqueEmail } from './helpers/auth';
+import { loginViaEmail, mailpitMessagesFor, pollLoginCode, sendCodeBody, skipUnlessLocal, uniqueEmail } from './helpers/auth';
 import { callTool, mcpClient, type McpClient } from './helpers/mcp';
 import { withDb } from './helpers/seed';
 
@@ -98,7 +98,7 @@ async function me(host: string, cookie: string): Promise<PublicUser | null> {
 
 /** send-code → the Mailpit code → verify; returns the Cookie header value and the user. */
 async function apiSignIn(request: APIRequestContext, host: string, email: string): Promise<{ cookie: string; user: PublicUser }> {
-  const sent = await post(host, '/send-code', { email });
+  const sent = await post(host, '/send-code', await sendCodeBody(host, email));
   expect(sent.status, sent.body).toBe(200);
   expect(JSON.parse(sent.body)).toMatchObject({ sent: true, email });
   const code = await pollLoginCode(request, email);
@@ -211,11 +211,11 @@ test.describe('platform module auth — end-user sign-in @local', () => {
   test('an address outside the allowlist → 403 email_not_allowed and no e-mail', async ({ request }) => {
     skipUnlessLocal();
     const host = previewHost(appA.slug);
-    const r = await post(host, '/send-code', { email: EVE });
+    const r = await post(host, '/send-code', await sendCodeBody(host, EVE));
     expect(r.status, r.body).toBe(403);
     expect(JSON.parse(r.body)).toMatchObject({ error: 'email_not_allowed' });
     // App B has no allowlist at all: only the workspace editors may sign in there.
-    const b = await post(previewHost(appB.slug), '/send-code', { email: ANA });
+    const b = await post(previewHost(appB.slug), '/send-code', await sendCodeBody(previewHost(appB.slug), ANA));
     expect(b.status, b.body).toBe(403);
     await new Promise((res) => setTimeout(res, 1500));
     expect(await mailpitMessagesFor(request, EVE)).toHaveLength(0);
@@ -269,7 +269,7 @@ test.describe('platform module auth — end-user sign-in @local', () => {
   test('wrong codes → invalid_code, then too_many_attempts (even for the right code)', async ({ request }) => {
     skipUnlessLocal();
     const host = previewHost(appA.slug);
-    const sent = await post(host, '/send-code', { email: BOB });
+    const sent = await post(host, '/send-code', await sendCodeBody(host, BOB));
     expect(sent.status, sent.body).toBe(200);
     const code = await pollLoginCode(request, BOB);
     const wrong = code === '000000' ? '111111' : '000000';
@@ -305,6 +305,34 @@ test.describe('platform module auth — end-user sign-in @local', () => {
         { email: BOSS, role: 'admin' },
       ])
     );
+  });
+
+  test('a browser with an sdk.js of an earlier release in its cache: the refused sign-in empties it, a reload fetches the current one @local', async ({ browser }) => {
+    skipUnlessLocal();
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      const page = await context.newPage();
+      /** Bytes sdk.js took over the network in this load of the app; 0 = from the cache. */
+      const sdkTransfer = async () => {
+        await page.goto(urlOf(previewHost(appA.slug)));
+        await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.includes('/__drobek/sdk.js')).length)).toBe(1);
+        return page.evaluate(() => (performance.getEntriesByType('resource').find((e) => e.name.includes('/__drobek/sdk.js')) as PerformanceResourceTiming).transferSize);
+      };
+      expect(await sdkTransfer()).toBeGreaterThan(0);
+      expect(await sdkTransfer()).toBe(0);
+      const refused = await page.evaluate(async () => {
+        const r = await fetch('/__drobek/v1/auth/send-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Drobek-SDK': '1' },
+          body: JSON.stringify({ email: 'ana@example.com' }),
+        });
+        return { status: r.status, body: await r.json() };
+      });
+      expect(refused).toMatchObject({ status: 403, body: { error: 'proof_required' } });
+      expect(await sdkTransfer()).toBeGreaterThan(0);
+    } finally {
+      await context.close();
+    }
   });
 
   test('the owner revokes every session of the app (dashboard API guards, audit actor user)', async ({ browser, request }) => {

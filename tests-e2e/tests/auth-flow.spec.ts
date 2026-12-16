@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { Redis } from 'ioredis';
 import {
+  loginForm,
   mailpitHtml,
   mailpitMessagesFor,
   pollLoginCode,
@@ -75,7 +76,7 @@ test('5 wrong codes invalidate the record — the 6th attempt with the CORRECT c
   skipUnlessLocal();
   const email = uniqueEmail('wrong');
 
-  const send = await request.post('/login', { form: { email } });
+  const send = await request.post('/login', { form: await loginForm(request, email) });
   expect(send.url()).toContain('/login/verify');
 
   const code = await pollLoginCode(request, email);
@@ -103,12 +104,12 @@ test('immediate resend within the cooldown does not produce a second mailpit mes
   skipUnlessLocal();
   const email = uniqueEmail('cooldown');
 
-  const first = await request.post('/login', { form: { email } });
+  const first = await request.post('/login', { form: await loginForm(request, email) });
   expect(first.url()).toContain('/login/verify');
   await pollLoginCode(request, email); // first email landed
 
   // Resend inside the cooldown window → generic redirect, NOTHING new sent.
-  const second = await request.post('/login', { form: { email } });
+  const second = await request.post('/login', { form: await loginForm(request, email) });
   expect(second.url()).toContain('/login/verify');
 
   // Give a would-be second send time to land, then assert exactly one message.
@@ -126,7 +127,7 @@ test('a full per-address counter without an expiry gets its hour back on the nex
     expect(await withRedis((r) => r.pttl(key))).toBe(-1);
 
     // Over the hourly share: the generic redirect, nothing sent…
-    const res = await request.post('/login', { form: { email } });
+    const res = await request.post('/login', { form: await loginForm(request, email) });
     expect(res.url()).toContain('/login/verify');
 
     // …and the counter now ends with its hour instead of never.

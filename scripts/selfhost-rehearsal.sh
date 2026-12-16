@@ -147,6 +147,8 @@ step "1. task selfhost:init (machine A)"
   HTTPS_PORT="$HTTPS_PORT" HTTP_PORT="$HTTP_PORT" PUBLISH_IP=127.0.0.1 DROBEK_IMAGE_TAG="$IMAGE_TAG" \
   SMTP_HOST=mailpit SMTP_PORT=1025 SMTP_SECURE=0 EMAIL_FROM=no-reply@example.com SUPERADMIN_EMAIL="$OWNER" \
   task selfhost:init)
+# The rehearsal signs in as @example.com, which receives no mail.
+ENV_FILE="$A/.env.production" env_set EMAIL_DOMAIN_CHECK off
 for s in POSTGRES_PASSWORD DROBEK_MASTER_KEY TLS_ASK_TOKEN; do
   v="$(ENV_FILE="$A/.env.production" env_get "$s")"
   [ "${#v}" = 64 ] || die "$s was not generated (64 hex chars)"
@@ -191,7 +193,9 @@ done
 ok "every container log rotates (json-file, max-size 20m, max-file 5)"
 
 step "3. dashboard sign-in over the e-mail code flow"
-login="$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code} %{redirect_url}' -X POST --data-urlencode "email=$OWNER" "$BASE/login")"
+proof="$(curl -sf --cacert "$CA" "$BASE/login" | node "$ROOT/tests-e2e/sign-in-proof.mjs")" || die "GET /login gave no challenge"
+login="$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code} %{redirect_url}' -X POST \
+  --data-urlencode "email=$OWNER" --data-urlencode "proof=$proof" "$BASE/login")"
 case "$login" in 302\ *login/verify*) ok "POST /login → $login" ;; *) die "POST /login: $login" ;; esac
 code=""
 for _ in $(seq 1 60); do

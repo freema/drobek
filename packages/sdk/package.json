@@ -27,6 +27,10 @@
       "types": "./dist/beacon.d.ts",
       "default": "./dist/beacon.js"
     },
+    "./proof": {
+      "types": "./dist/proof.d.ts",
+      "default": "./dist/proof.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

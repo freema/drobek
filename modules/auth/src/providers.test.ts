@@ -12,8 +12,9 @@ import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeRedis } from '@drobek/auth';
-import { apps, memberships, users, workspaces, type DB } from '@drobek/db';
+import { FakeRedis, issueProofChallenge } from '@drobek/auth';
+import { solveProof } from '@drobek/sdk/proof';
+import { apps, memberships, setDbForTests, users, workspaces, type DB } from '@drobek/db';
 import * as schema from '@drobek/db/schema';
 import {
   checkModuleSet,
@@ -157,6 +158,7 @@ beforeAll(async () => {
   const [editor] = await d.insert(users).values({ email: 'builder@example.com' }).returning();
   await d.insert(memberships).values([{ userId: editor.id, workspaceId: ws.id, role: 'editor' }]);
   db = d as unknown as DB;
+  setDbForTests(db);
 });
 
 afterAll(async () => {
@@ -175,6 +177,8 @@ beforeEach(async () => {
   identity = { subject: 'sub-ana', email: 'Ana@Example.com', emailVerified: true, name: 'Ana' };
   vi.unstubAllEnvs();
   vi.stubEnv('DROBEK_MASTER_KEY', MASTER_KEY);
+  vi.stubEnv('OTP_PROOF_BITS', '2');
+  vi.stubEnv('OTP_PROOF_MIN_AGE_MS', '0');
   vi.stubEnv('APPS_DOMAIN', 'apps.localhost:3041');
   vi.stubEnv('PUBLIC_APP_URL', 'http://localhost:3041');
 });
@@ -349,7 +353,7 @@ describe('auth providers — slots, config, confirmations', () => {
 
   it('the e-mail code turned off → send-code / verify answer provider_not_enabled', async () => {
     const t = ctx({ config: { providers: { emailCode: { enabled: false }, authtest: { enabled: true, ...ISSUER } } } });
-    expect(await t.request('POST', '/send-code', { body: { email: 'ana@example.com' } })).toMatchObject({ status: 404, body: { error: 'provider_not_enabled' } });
+    expect(await t.request('POST', '/send-code', { body: { email: 'ana@example.com', proof: await solveProof(issueProofChallenge(`eu:${appId}`)) } })).toMatchObject({ status: 404, body: { error: 'provider_not_enabled' } });
     expect(await t.request('POST', '/verify', { body: { email: 'ana@example.com', code: '123456' } })).toMatchObject({ status: 404, body: { error: 'provider_not_enabled' } });
     expect(t.emails).toHaveLength(0);
   });
@@ -444,7 +448,7 @@ describe('auth providers — the full flow', () => {
 
   it('the e-mail code sign-in tells the observers too (provider email)', async () => {
     const t = ctx();
-    const sent = await t.request('POST', '/send-code', { body: { email: 'ana@example.com' }, headers: { host: HOST } });
+    const sent = await t.request('POST', '/send-code', { body: { email: 'ana@example.com', proof: await solveProof(issueProofChallenge(`eu:${appId}`)) }, headers: { host: HOST } });
     expect(sent.status).toBe(200);
     const code = /\b(\d{6})\b/.exec(t.emails.at(-1)!.subject)![1];
     const res = await t.request('POST', '/verify', { body: { email: 'ana@example.com', code } });

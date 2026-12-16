@@ -1,7 +1,8 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { BASE_URL_WEB } from '../playwright.config';
 import { getAppUrl, type Raw } from './helpers/apps-host';
-import { MAILPIT_URL, mailpitMessagesFor, pollLoginCode } from './helpers/auth';
+import { MAILPIT_URL, loginForm, mailpitMessagesFor, pollLoginCode } from './helpers/auth';
+import { answerChallenge } from '../sign-in-proof.mjs';
 import { FULL_SCOPE, callTool, mcpClient, type McpClient } from './helpers/mcp';
 
 /**
@@ -64,7 +65,9 @@ function sdkHeaders(cookie?: string): Record<string, string> {
 
 /** send-code → the Mailpit code → verify under `base`: the session cookie (`name=value`). */
 async function signIn(request: APIRequestContext, base: string, email: string, appId: string): Promise<string> {
-  const sent = await apps(`${base}/__drobek/v1/auth/send-code`, { method: 'POST', headers: sdkHeaders(), body: JSON.stringify({ email }) });
+  const { challenge } = JSON.parse((await apps(`${base}/__drobek/v1/auth/challenge`)).body) as { challenge: string };
+  const body = JSON.stringify({ email, proof: await answerChallenge(challenge) });
+  const sent = await apps(`${base}/__drobek/v1/auth/send-code`, { method: 'POST', headers: sdkHeaders(), body });
   expect(sent.status, sent.body).toBe(200);
   const code = await pollLoginCode(request, email);
   const verified = await apps(`${base}/__drobek/v1/auth/verify`, { method: 'POST', headers: sdkHeaders(), body: JSON.stringify({ email, code }) });
@@ -265,7 +268,7 @@ test.describe('path routing @path', () => {
     const stranger = `e2e-path-stranger-${STAMP}@example.com`;
     const before = (await mailpitMessagesFor(request, stranger)).length;
     const login = await request.post(`${BASE_URL_WEB}/login`, {
-      form: { email: stranger },
+      form: await loginForm(request, stranger),
       headers: { Origin: BASE_URL_WEB },
       maxRedirects: 0,
     });

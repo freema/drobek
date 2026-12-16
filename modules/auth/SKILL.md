@@ -126,8 +126,7 @@ subdomains), `allow.anyone` everybody, `adminEmails` may sign in as `admin`,
   `AUTH_CODES_PER_APP_HOUR` 100 (never above the app's share of the server's
   sign-in budget, 25 by default; then sign-in mail pauses 15 min),
   `AUTH_ATTEMPTS_PER_IP_15MIN` 30, `END_USERS_MAX_PER_APP` 1000;
-  server-wide `AUTH_PROVIDER_CALLBACKS_PER_IP_15MIN` 60.
-  `skill_info('auth').limits` has this server's values.
+  server-wide `AUTH_PROVIDER_CALLBACKS_PER_IP_15MIN` 60. New addresses (only `allow.anyone`) have smaller server caps.
 - Only the app's own pages can call the routes (the SDK sends `X-Drobek-SDK: 1`).
 
 ## 5. Errors → fix
@@ -138,6 +137,7 @@ subdomains), `allow.anyone` everybody, `adminEmails` may sign in as `admin`,
 | `invalid_code` (400) | wrong, used or expired code | re-enter, or `sendCode` again |
 | `too_many_attempts` (429) | 5 wrong codes | request a new code |
 | `rate_limited` (429) | too many codes/attempts from one IP | wait `Retry-After`; show a message |
+| `proof_required` (403) | the automatic check against scripted sign-ins was missing or used; `sendCode` does it by itself | call `drobek.auth.sendCode`, never `fetch` the route; on the error, reload and send again |
 | `unavailable` (503) | sign-in mail paused or the mail server down | let the user try again later; a failed send uses up none of their codes |
 | `limit_exceeded` (429) | `END_USERS_MAX_PER_APP` reached | the owner removes users |
 | `account_linked` (409 page) | the provider account (issuer + subject) is not the one the user's account is linked to | sign in the linked way or with the e-mail code; for an issuer migration the owner confirms `relinkByEmail` |

@@ -238,7 +238,7 @@ migration. Expected: `Container drobek-prod-postgres-1
 Healthy`, `…-redis-1 Healthy`, `…-drobek-1 Healthy`, `…-caddy-1 Healthy`.
 
 ```sh
-curl -s https://drobek.example.com/healthz      # → {"ok":true,"db":"up","redis":"up"}
+curl -s https://drobek.example.com/healthz      # → {"ok":true,"db":"up","redis":"up","mail":"up",…}
 curl -s https://drobek.example.com/api/version  # → {"name":"drobek","sha":"<commit>","version":"vX.Y.Z","commitTime":"…","startedAt":"…","modules":[…]}
 ```
 

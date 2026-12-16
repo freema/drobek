@@ -17,6 +17,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { answerChallenge } from './sign-in-proof.mjs';
 
 const need = (name) => {
   const v = process.env[name];
@@ -138,10 +139,11 @@ async function seed() {
   const cfg = await call(client, 'configure_module', { app_id: created.app_id, module: 'files', config: { rules: { read: 'public' } } });
   check(cfg.applied === true, 'files module configured (read: public)', cfg);
   const sdk = { Origin: `https://${prodHost}`, 'X-Drobek-SDK': '1' };
+  const { challenge } = JSON.parse((await appRequest(prodHost, '/__drobek/v1/auth/challenge')).body);
   const sent = await appRequest(prodHost, '/__drobek/v1/auth/send-code', {
     method: 'POST',
     headers: { ...sdk, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: endUser }),
+    body: JSON.stringify({ email: endUser, proof: await answerChallenge(challenge) }),
   });
   check(sent.status === 200, 'end-user sign-in code sent', sent.body);
   const code = await pollCode(endUser);

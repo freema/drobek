@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { Redis } from 'ioredis';
 import { hostRequest, previewHost, urlOf } from './helpers/apps-host';
-import { MAILPIT_URL, mailpitMessagesFor, skipUnlessLocal, uniqueEmail } from './helpers/auth';
+import { MAILPIT_URL, loginForm, mailpitMessagesFor, skipUnlessLocal, uniqueEmail } from './helpers/auth';
 import { callTool, mcpClient } from './helpers/mcp';
 import { REPORT_FIELDS, drobekEnv, opsReports, type OpsReport } from './helpers/ops-probe';
 
@@ -119,7 +119,7 @@ test('a send the transport refuses: 502 on the sign-in form, no mail, one redact
   const before = opsReports().length;
 
   const res = await request.post(`/login?probe=${leaks.query}`, {
-    form: { email: address, note: leaks.body },
+    form: { ...(await loginForm(request, address)), note: leaks.body },
     headers: { 'X-Probe': leaks.header, Cookie: `probe_session=${leaks.cookie}` },
     maxRedirects: 0,
   });
@@ -156,7 +156,7 @@ test('retries of a refused send are each tried again and cost the address nothin
   const brakeBefore = await otpCounter('otp-global-1h', 'all');
 
   for (let i = 0; i < 3; i += 1) {
-    const res = await request.post('/login', { form: { email: address }, maxRedirects: 0 });
+    const res = await request.post('/login', { form: await loginForm(request, address), maxRedirects: 0 });
     expect(res.status(), `attempt ${i + 1}`).toBe(502);
     expect(await res.text()).toContain('We could not send the email. Please try again in a moment.');
   }

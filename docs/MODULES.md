@@ -2041,7 +2041,7 @@ an app sign in with a 6-digit code e-mailed to them. Its `SKILL.md` is what
 `skill_info('auth')` returns.
 
 - **Routes** (`/__drobek/v1/auth/…`, all `public`, CSRF `sdk-header`):
-  `POST send-code { email }`, `POST verify { email, code }` → `{ user }` +
+  `GET challenge` → `{ challenge }`, `POST send-code { email, proof }`, `POST verify { email, code }` → `{ user }` +
   the session cookie, `GET me` → `{ user | null }` (+ rolls the session and
   its cookie), `POST logout`, `GET providers` → `{ providers: [{ id, label
   }] }` (the methods that are on), `POST begin { provider, return_to? }` →
@@ -2072,8 +2072,21 @@ an app sign in with a 6-digit code e-mailed to them. Its `SKILL.md` is what
   app's; the operator's kill switch (`OTP_LOGIN_DISABLED`) and the global
   pause still apply. A code lives 10 minutes, works once and dies after 5
   wrong tries (`too_many_attempts`).
-- **send-code** checks the allowlist first: an address that may not sign in
-  gets `403 email_not_allowed` and no e-mail. Within the per-address cooldown
+- **The automatic check**: `send-code` needs the answer to a challenge
+  (`issueProofChallenge` / `redeemProof` of `@drobek/auth`, scope
+  `eu:<app_id>`, solved by `@drobek/sdk/proof`): single use, 30 minutes, at
+  least `OTP_PROOF_MIN_AGE_MS` old. `drobek.auth.sendCode` gets and solves it,
+  early when `providers()` was called, and repeats a stale one once. Without it
+  the route answers `403 proof_required` before it looks anything up; a request
+  with no proof at all also gets `Clear-Site-Data: "cache"`, because it may
+  come from an `sdk.js` of an earlier release that the browser keeps as
+  immutable: after a reload the page has the current one.
+- **New addresses**: somebody let in only by `allow.anyone` who never signed
+  in here and has no drobek account falls under the caps `OTP_NEW_*`; at a cap
+  the route answers like a send and sends nothing.
+- **send-code** then checks the allowlist: an address that may not sign in
+  gets `403 email_not_allowed` and no e-mail; one whose domain cannot receive
+  mail gets `400 invalid_request`. Within the per-address cooldown
   and hourly share it answers like a send and sends nothing. The e-mail names
   the app (a one-line, capped name) and goes to `{ signInAddress }`; logs mask
   addresses (`maskEmail`). The per-IP, per-address and per-app code counters
