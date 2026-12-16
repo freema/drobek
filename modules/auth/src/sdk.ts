@@ -8,8 +8,13 @@
  * `providers()` lists the sign-in methods that are on; `signIn(id)` starts a
  * provider sign-in: it asks the app host for the IdP URL and leaves
  * the page — the browser comes back signed in (see flow.ts).
+ *
+ * `sendCode` first does the server's automatic check (a small computation, no
+ * puzzle); `providers()`, which a sign-in form calls when it appears, starts
+ * it early so that the person does not wait for it.
  */
 import type { SdkCore } from '@drobek/sdk';
+import { solveProof } from '@drobek/sdk/proof';
 
 export interface User {
   id: string;
@@ -52,7 +57,37 @@ function sameUser(a: User | null | undefined, b: User | null): boolean {
   return a.id === b.id && a.email === b.email && a.role === b.role;
 }
 
+/** The server wants a new check: the one it got was too old or already used. */
+function isStaleProof(err: unknown): boolean {
+  const e = err as { code?: unknown; details?: { reason?: unknown } } | null;
+  return e?.code === 'proof_required' && e.details?.reason === 'stale';
+}
+
+/** An answer prepared longer ago than this is not used (the server takes one for 30 minutes). */
+const PREPARED_MS = 20 * 60_000;
+
 export default function auth(core: SdkCore): AuthApi {
+  let prepared: { at: number; proof: Promise<string> } | null = null;
+
+  const prepare = (): Promise<string> => {
+    if (!prepared || Date.now() - prepared.at > PREPARED_MS) {
+      const proof = core.request<{ challenge: string }>('GET', '/challenge').then((r) => solveProof(r.challenge));
+      const mine = { at: Date.now(), proof };
+      prepared = mine;
+      proof.catch(() => {
+        if (prepared === mine) prepared = null;
+      });
+    }
+    return prepared.proof;
+  };
+
+  /** One answer works once. */
+  const takeProof = (): Promise<string> => {
+    const proof = prepare();
+    prepared = null;
+    return proof;
+  };
+
   let current: User | null | undefined;
   const listeners = new Set<(user: User | null) => void>();
 
@@ -75,8 +110,14 @@ export default function auth(core: SdkCore): AuthApi {
       set(r.user);
       return r.user;
     },
-    sendCode(email) {
-      return core.request<SentCode>('POST', '/send-code', { body: { email } });
+    async sendCode(email) {
+      const send = async () => core.request<SentCode>('POST', '/send-code', { body: { email, proof: await takeProof() } });
+      try {
+        return await send();
+      } catch (err) {
+        if (!isStaleProof(err)) throw err;
+        return send();
+      }
     },
     async verify(email, code) {
       const r = await core.request<{ user: User }>('POST', '/verify', { body: { email, code } });
@@ -89,6 +130,7 @@ export default function auth(core: SdkCore): AuthApi {
     },
     async providers() {
       const r = await core.request<{ providers: SignInMethod[] }>('GET', '/providers');
+      if (r.providers.some((m) => m.id === 'emailCode')) void prepare().catch(() => undefined);
       return r.providers;
     },
     async signIn(provider, options) {

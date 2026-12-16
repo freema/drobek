@@ -23,7 +23,8 @@ function results(key: string, replies: Replies): unknown[] {
  * the key with its expiry (`SET 0 PX NX`), increments it and reads the
  * remaining time, so a counter is never written without an expiry. A key that
  * has none anyway (an older counter, a hand-written key) gets the full window
- * on its next hit, so no counter outlives its window for good.
+ * on its next hit, so no counter outlives its window for good. Negative
+ * `hits` give back what a caller counted in advance and did not use.
  */
 export async function hitFixedWindow(redis: FixedWindowRedis, key: string, windowMs: number, hits = 1): Promise<FixedWindowHit> {
   const tx = redis.multi().set(key, '0', 'PX', windowMs, 'NX');

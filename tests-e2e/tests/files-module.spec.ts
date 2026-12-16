@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type APIRequestContext, type BrowserContext } from '@playwright/test';
 import { APPS_URL_SCHEME, BASE_URL_WEB } from '../playwright.config';
 import { hostRequest, previewHost, urlOf, type Raw } from './helpers/apps-host';
-import { pollLoginCode, skipUnlessLocal } from './helpers/auth';
+import { pollLoginCode, sendCodeBody, skipUnlessLocal } from './helpers/auth';
 import { FULL_SCOPE, callTool, mcpClient, type McpClient } from './helpers/mcp';
 
 /**
@@ -125,7 +125,7 @@ const blobOnDisk = (sha: string): boolean => filesOnDisk().includes(`/data/files
 /** send-code → the Mailpit code → verify on `host`; the Cookie header value and the user id. */
 async function signIn(request: APIRequestContext, host: string, address: string): Promise<{ cookie: string; id: string; value: string }> {
   const headers = { ...sdkHeaders(host), 'Content-Type': 'application/json' };
-  const sent = await hostRequest(host, '/__drobek/v1/auth/send-code', { method: 'POST', headers, body: JSON.stringify({ email: address }) });
+  const sent = await hostRequest(host, '/__drobek/v1/auth/send-code', { method: 'POST', headers, body: JSON.stringify(await sendCodeBody(host, address)) });
   expect(sent.status, sent.body).toBe(200);
   const code = await pollLoginCode(request, address);
   const verified = await hostRequest(host, '/__drobek/v1/auth/verify', { method: 'POST', headers, body: JSON.stringify({ email: address, code }) });

@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { hostRequest, previewHost, urlOf, type Raw } from './helpers/apps-host';
-import { pollLoginCode, skipUnlessLocal } from './helpers/auth';
+import { pollLoginCode, sendCodeBody, skipUnlessLocal } from './helpers/auth';
 import { callTool, mcpClient } from './helpers/mcp';
 import { personalWorkspaceOf, withDb } from './helpers/seed';
 
@@ -91,7 +91,7 @@ function sdkHeaders(host: string, cookie?: string): Record<string, string> {
 async function endUserSignIn(request: APIRequestContext, host: string, email: string): Promise<string> {
   const post = (path: string, body: unknown): Promise<Raw> =>
     hostRequest(host, `/__drobek/v1/auth${path}`, { method: 'POST', headers: sdkHeaders(host), body: JSON.stringify(body) });
-  const sent = await post('/send-code', { email });
+  const sent = await post('/send-code', await sendCodeBody(host, email));
   expect(sent.status, sent.body).toBe(200);
   const verified = await post('/verify', { email, code: await pollLoginCode(request, email) });
   expect(verified.status, verified.body).toBe(200);

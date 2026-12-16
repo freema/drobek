@@ -15,6 +15,7 @@
  * The first skip of each bucket logs one warning per process so a
  * misconfigured proxy is visible without flooding the log.
  */
+import { isIPv4, isIPv6 } from 'node:net';
 import { createConsoleLogger, type Logger } from './logger.js';
 
 const defaultLog: Logger = createConsoleLogger('rate-limit');
@@ -36,4 +37,24 @@ export function perIpLimitKey(ip: string | null | undefined, bucket: string, log
     );
   }
   return null;
+}
+
+/**
+ * The network a client IP belongs to, for limits that a sender rotating
+ * addresses inside one range must not escape: an IPv4 /24 (`198.51.100.0/24`)
+ * or an IPv6 /64 (`2001:db8:1:2::/64`). An IPv4 address written as IPv6
+ * (`::ffff:198.51.100.7`) counts as IPv4; anything that is not an IP is null.
+ */
+export function ipNetwork(ip: string | null | undefined): string | null {
+  const raw = ip?.trim().toLowerCase().split('%', 1)[0] ?? '';
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(raw);
+  const v4 = mapped ? mapped[1] : raw;
+  if (isIPv4(v4)) return `${v4.split('.').slice(0, 3).join('.')}.0/24`;
+  if (!isIPv6(raw)) return null;
+  const [left, right] = raw.split('::');
+  const head = left ? left.split(':') : [];
+  // Only the first four groups matter; what `::` stands for is zeros.
+  const tail = right ? right.split(':').length + (right.includes('.') ? 1 : 0) : 0;
+  const groups = right === undefined ? head : [...head, ...Array<string>(Math.max(0, 8 - head.length - tail)).fill('0'), ...(right ? right.split(':') : [])];
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
 }

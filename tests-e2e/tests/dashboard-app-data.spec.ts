@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { APPS_URL_SCHEME, BASE_URL_WEB } from '../playwright.config';
 import { hostRequest, previewHost, urlOf, type Raw } from './helpers/apps-host';
-import { loginViaEmail, mailpitMessagesFor, pollLoginCode, skipUnlessLocal, uniqueEmail } from './helpers/auth';
+import { loginViaEmail, mailpitMessagesFor, pollLoginCode, sendCodeBody, skipUnlessLocal, uniqueEmail } from './helpers/auth';
 import { FULL_SCOPE, callTool, mcpClient, type McpClient } from './helpers/mcp';
 import {
   addMembership,
@@ -98,7 +98,7 @@ async function signIn(request: APIRequestContext, host: string, address: string)
   const seen = new Set((await mailpitMessagesFor(request, address)).map((m) => m.ID));
   let code: string | null = null;
   for (let attempt = 0; attempt < 4 && !code; attempt++) {
-    const sent = await hostRequest(host, '/__drobek/v1/auth/send-code', { method: 'POST', headers, body: JSON.stringify({ email: address }) });
+    const sent = await hostRequest(host, '/__drobek/v1/auth/send-code', { method: 'POST', headers, body: JSON.stringify(await sendCodeBody(host, address)) });
     expect(sent.status, sent.body).toBe(200);
     code = await pollLoginCode(request, address, 6_000, seen).catch(() => null);
   }

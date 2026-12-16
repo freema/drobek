@@ -47,3 +47,5 @@ export {
   type EmailTransportMessage,
   type ModuleEmailTransport,
 } from './module-transport.server.js';
+export { mailTransportDown } from './mail-health.server.js';
+export { undeliverableDomain } from './recipient-domain.server.js';

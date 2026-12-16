@@ -1,7 +1,7 @@
 /**
  * Unit-test helper: minimal in-memory Redis covering exactly the subset the
  * auth stack uses (GET/MGET/SET EX|PX|NX/GETEX/GETDEL/DEL/TTL/PTTL/EXPIRE/
- * PEXPIRE/INCR/EXISTS/SCAN and a MULTI of GET/SET/INCR/PTTL) — also the
+ * PEXPIRE/INCR/INCRBY/EXISTS/SCAN and a MULTI of GET/SET/INCR/INCRBY/PTTL) — also the
  * end-user sessions of the platform `auth` module.
  * Set `failing = true` to make every op throw (fail-closed tests).
  * Not a *.test.ts file — vitest never collects it as a suite.
@@ -16,6 +16,7 @@ interface FakeMulti {
   get(key: string): FakeMulti;
   set(key: string, value: string | number, ...args: (string | number)[]): FakeMulti;
   incr(key: string): FakeMulti;
+  incrby(key: string, n: number): FakeMulti;
   pttl(key: string): FakeMulti;
   exec(): Promise<[Error | null, unknown][]>;
 }
@@ -117,7 +118,7 @@ export class FakeRedis {
   }
 
   /**
-   * MULTI over GET/SET/INCR/PTTL: the queued commands run back to back when
+   * MULTI over GET/SET/INCR/INCRBY/PTTL: the queued commands run back to back when
    * `exec` is called (nothing interleaves), each reply an `[err, result]`.
    */
   multi(): FakeMulti {
@@ -126,6 +127,7 @@ export class FakeRedis {
       get: (key) => (queued.push(() => this.get(key)), chain),
       set: (key, value, ...args) => (queued.push(() => this.set(key, value, ...args)), chain),
       incr: (key) => (queued.push(() => this.incr(key)), chain),
+      incrby: (key, n) => (queued.push(() => this.incrby(key, n)), chain),
       pttl: (key) => (queued.push(() => this.pttl(key)), chain),
       exec: async () => {
         this.throwIfFailing();
@@ -150,9 +152,13 @@ export class FakeRedis {
   }
 
   async incr(key: string): Promise<number> {
+    return this.incrby(key, 1);
+  }
+
+  async incrby(key: string, by: number): Promise<number> {
     this.throwIfFailing();
     const e = this.live(key);
-    const n = e ? Number(e.value) + 1 : 1;
+    const n = (e ? Number(e.value) : 0) + by;
     if (e) e.value = String(n);
     else this.store.set(key, { value: String(n), expiresAt: null });
     return n;

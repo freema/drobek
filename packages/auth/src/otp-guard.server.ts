@@ -8,10 +8,25 @@
  *   0. kill switch / global auto-pause
  *   1. per-IP short window   (default 5 / 15 min)
  *   2. per-IP daily window   (default 20 / 24 h)
- *      [CAPTCHA seam — see below]
  *   3. per-e-mail cooldown   (default 60 s between sends — double-click dedup)
  *   4. per-e-mail hourly     (default 3 codes sent / h)
  *   5. global hourly brake   (OTP_GLOBAL_HOURLY_MAX codes sent / h) → auto-pause + ALERT
+ *   6. new addresses only    (`known: false`): their own hourly and daily caps,
+ *      per network (IPv4 /24, IPv6 /64) and for the whole scope → nothing is
+ *      sent, the answer is the one of a sent code, + ALERT once per window
+ *
+ * Before any of it the request must carry a redeemed sign-in proof
+ * (form-proof.server.ts).
+ *
+ * NEW ADDRESSES: an address with no account and no invite is either a person
+ * signing up or somebody's address typed in by a third party, so far fewer of
+ * them may be mailed. The network counters are shared by every scope, so a
+ * sender cannot start over on the next app. The caller must not be able to
+ * tell a capped address from a mailed one: the answer is the same and
+ * `waitLikeASend` gives it the duration of a real send.
+ * These four counters are taken by the check, not by the send (a burst of
+ * parallel requests must not pass the last free slot together), and given back
+ * by `releaseOtpCooldown` when the send fails.
  *
  * No resolvable client IP (`ip` undefined — no trusted proxy header) → steps 1
  * and 2 are SKIPPED, never keyed on a shared `unknown` bucket: that
@@ -49,8 +64,8 @@
  * `OTP_LOGIN_DISABLED`, the manual kill switch and the dashboard's global
  * auto-pause.
  */
-import { createHash } from 'node:crypto';
-import { getRedis, peekFixedWindow, perIpLimitKey } from '@drobek/core';
+import { createHash, randomInt } from 'node:crypto';
+import { getRedis, hitFixedWindow, ipNetwork, peekFixedWindow, perIpLimitKey } from '@drobek/core';
 import { otpKeyPrefix, type OtpScope } from './email-code.server.js';
 import { logger, serializeError } from './logger.server.js';
 import { maskEmail } from './mask-email.js';
@@ -100,6 +115,24 @@ export function otpGuardLimitsFromEnv(
     emailHourlyLimit: envInt(env, 'OTP_EMAIL_HOURLY_LIMIT', 3),
     emailCooldownMs: envInt(env, 'OTP_EMAIL_COOLDOWN_MS', 60_000),
     globalHourlyMax: envInt(env, 'OTP_GLOBAL_HOURLY_MAX', 100),
+  };
+}
+
+/** Caps on codes sent to addresses with no account and no invite. */
+interface NewAddressLimits {
+  networkHourly: number;
+  networkDaily: number;
+  hourly: number;
+  daily: number;
+}
+
+/** Defaults: 5 / h and 10 / 24 h per network, 20 / h and 60 / 24 h per scope. */
+function newAddressLimitsFromEnv(env: NodeJS.ProcessEnv = process.env): NewAddressLimits {
+  return {
+    networkHourly: envInt(env, 'OTP_NEW_NETWORK_HOURLY_MAX', 5),
+    networkDaily: envInt(env, 'OTP_NEW_NETWORK_DAILY_MAX', 10),
+    hourly: envInt(env, 'OTP_NEW_HOURLY_MAX', 20),
+    daily: envInt(env, 'OTP_NEW_DAILY_MAX', 60),
   };
 }
 
@@ -178,16 +211,81 @@ export async function isOtpSendingPaused(scope?: OtpScope): Promise<
 }
 
 /**
- * Release the per-e-mail cooldown (call when the e-mail send FAILED — so the
- * user can retry immediately instead of being held by the cooldown; nothing
- * else was charged to the address).
+ * Call when the e-mail send FAILED: releases the per-e-mail cooldown, so the
+ * user can retry immediately, and gives back what a new address took from its
+ * caps (pass the same `ip` and `known` as to the check).
  */
-export async function releaseOtpCooldown(email: string, scope?: OtpScope): Promise<void> {
+export async function releaseOtpCooldown(
+  email: string,
+  scope?: OtpScope,
+  taken: { ip?: string; known?: boolean } = {}
+): Promise<void> {
   try {
     await getRedis().del(cooldownKey(hashEmail(email), scope));
+    if (taken.known === false) await giveBack(newAddressWindows(taken.ip, scope));
   } catch {
     /* best-effort */
   }
+}
+
+interface NewAddressWindow {
+  reason: string;
+  key: string;
+  limit: number;
+  windowMs: number;
+}
+
+function newAddressWindows(ip: string | undefined, scope?: OtpScope): NewAddressWindow[] {
+  const limits = newAddressLimitsFromEnv();
+  const network = ipNetwork(ip);
+  const at = (name: string, key: string) => `drobek:rl:${name}:${key}`;
+  return [
+    ...(network
+      ? [
+          { reason: 'new_network_hourly', key: at('otp-new-net-1h', network), limit: limits.networkHourly, windowMs: EMAIL_HOURLY_WINDOW_MS },
+          { reason: 'new_network_daily', key: at('otp-new-net-24h', network), limit: limits.networkDaily, windowMs: IP_DAILY_WINDOW_MS },
+        ]
+      : []),
+    { reason: 'new_hourly', key: at(bucket('otp-new-1h', scope), 'all'), limit: limits.hourly, windowMs: GLOBAL_WINDOW_MS },
+    { reason: 'new_daily', key: at(bucket('otp-new-24h', scope), 'all'), limit: limits.daily, windowMs: IP_DAILY_WINDOW_MS },
+  ];
+}
+
+async function giveBack(windows: NewAddressWindow[]): Promise<void> {
+  for (const w of windows) await hitFixedWindow(getRedis(), w.key, w.windowMs, -1);
+}
+
+/** Take one slot of every new-address cap, or none of them and the cap that was full. */
+async function takeNewAddressSlot(ip: string | undefined, scope?: OtpScope): Promise<(NewAddressWindow & { ttlMs: number }) | null> {
+  const taken: NewAddressWindow[] = [];
+  for (const w of newAddressWindows(ip, scope)) {
+    const { count, ttlMs } = await hitFixedWindow(getRedis(), w.key, w.windowMs);
+    taken.push(w);
+    if (count > w.limit) {
+      await giveBack(taken);
+      return { ...w, ttlMs };
+    }
+  }
+  return null;
+}
+
+// ---- The duration of a real send, for answers that sent nothing ----
+const SEND_SAMPLES = 20;
+const sendDurations: number[] = [];
+
+/** Run the send and remember how long it took. */
+export async function timedSend<T>(send: () => Promise<T>): Promise<T> {
+  const t = Date.now();
+  const result = await send();
+  sendDurations.push(Date.now() - t);
+  if (sendDurations.length > SEND_SAMPLES) sendDurations.shift();
+  return result;
+}
+
+/** Wait as long as one of the last sends took (0.3–0.8 s before there was one), so "nothing was sent" does not show in the timing. */
+export async function waitLikeASend(): Promise<void> {
+  const ms = sendDurations.length > 0 ? sendDurations[randomInt(sendDurations.length)] : randomInt(300, 800);
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Step 0: the kill switch / auto-pause as a refusal, or null. */
@@ -214,6 +312,8 @@ interface OtpRequestArgs {
   limits?: OtpGuardLimits;
   /** undefined = the dashboard login; `eu:<app_id>` = one app's end users. */
   scope?: OtpScope;
+  /** false = the address has no account and no invite here (layer 6 applies); unset = not a question for this caller. */
+  known?: boolean;
 }
 
 /**
@@ -250,10 +350,6 @@ async function decide(args: OtpRequestArgs, chargeIp: boolean): Promise<OtpGuard
       }
     }
 
-    // ── CAPTCHA seam ─────────────────────────────────────────────────────────
-    // A CAPTCHA check belongs here: after the cheap IP gates, before any per-e-mail work.
-    // ─────────────────────────────────────────────────────────────────────────
-
     // 3. per-e-mail cooldown — atomic SET NX PX, claimed now so a double-click
     //    sends once. First of the e-mail checks.
     const r = getRedis();
@@ -284,6 +380,16 @@ async function decide(args: OtpRequestArgs, chargeIp: boolean): Promise<OtpGuard
       });
       logBlock('global_brake', { ip, email, scope, alert: true });
       return { ok: false, kind: 'error', status: 503, reason: 'global_brake', message: MSG_PAUSED };
+    }
+
+    // 6. New addresses: answered like a sent code, whatever cap was full.
+    if (args.known === false) {
+      const full = await takeNewAddressSlot(ip, scope);
+      if (full) {
+        const alert = (await r.set(`${full.key}:alerted`, '1', 'PX', Math.max(1, full.ttlMs), 'NX')) !== null;
+        logBlock(full.reason, { ip, email, scope, alert });
+        return { ok: false, kind: 'redirect_verify', reason: full.reason };
+      }
     }
 
     return { ok: true };

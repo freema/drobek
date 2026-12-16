@@ -10,8 +10,10 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeRedis } from '@drobek/auth';
-import { apps, memberships, users, workspaces, type DB } from '@drobek/db';
+import { FakeRedis, issueProofChallenge } from '@drobek/auth';
+import { createCore } from '@drobek/sdk';
+import { solveProof } from '@drobek/sdk/proof';
+import { apps, memberships, setDbForTests, users, workspaces, type DB } from '@drobek/db';
 import * as schema from '@drobek/db/schema';
 import {
   buildSdk,
@@ -34,9 +36,10 @@ vi.mock('@drobek/core', async (importOriginal) => {
   return { ...actual, getRedis: () => fake as unknown as ReturnType<typeof actual.getRedis> };
 });
 
-import auth, { AUTH_CONFIG_DEFAULTS, authConfigSchema, authConfirmRequired, decideSignIn, safeName, signInEmail } from './index.js';
+import auth, { AUTH_CONFIG_DEFAULTS, authConfigSchema, authConfirmRequired, decideSignIn, otpScope, safeName, signInEmail } from './index.js';
 import { appHourlyCodeCap } from './routes.js';
 import { authUsers } from './schema.js';
+import authSdk from './sdk.js';
 
 const CORE_MIGRATIONS = fileURLToPath(new URL('../../../packages/db/drizzle/migrations', import.meta.url));
 const HOST = 'team-board--preview.apps.localhost';
@@ -101,9 +104,23 @@ function cookieOf(res: { headers: Record<string, string> }): string {
   return set.split(';')[0];
 }
 
+const NEW_ADDRESS_CAPS = ['OTP_NEW_HOURLY_MAX', 'OTP_NEW_DAILY_MAX', 'OTP_NEW_NETWORK_HOURLY_MAX', 'OTP_NEW_NETWORK_DAILY_MAX'];
+
+/** The body of a page that did the automatic check of this app. */
+async function codeBody(email: string): Promise<{ email: string; proof: string }> {
+  return { email, proof: await solveProof(issueProofChallenge(otpScope(appId))) };
+}
+
+beforeAll(() => {
+  setDbForTests(db);
+  vi.stubEnv('DROBEK_MASTER_KEY', 'a1'.repeat(32));
+  vi.stubEnv('OTP_PROOF_BITS', '2');
+  vi.stubEnv('OTP_PROOF_MIN_AGE_MS', '0');
+});
+
 /** send-code → the code from the captured e-mail → verify → the session cookie. */
 async function signIn(t: ModuleTestContext, email: string): Promise<{ cookie: string; body: unknown }> {
-  const sent = await t.request('POST', '/send-code', { body: { email }, headers: { host: HOST } });
+  const sent = await t.request('POST', '/send-code', { body: await codeBody(email), headers: { host: HOST } });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   const mail = t.emails.at(-1)!;
   const code = /\b(\d{6})\b/.exec(mail.subject)![1];
@@ -196,7 +213,7 @@ describe('drobek-module-auth — module shape', () => {
 describe('drobek-module-auth — sign-in', () => {
   it('an e-mail outside the allowlist → 403 email_not_allowed, and NO code is created or sent', async () => {
     const t = ctx();
-    const res = await t.request('POST', '/send-code', { body: { email: 'eve@example.com' } });
+    const res = await t.request('POST', '/send-code', { body: await codeBody('eve@example.com') });
     expect(res.status).toBe(403);
     expect(res.body).toMatchObject({ error: 'email_not_allowed', hint: "skill_info('auth')" });
     expect(t.emails).toEqual([]);
@@ -216,11 +233,11 @@ describe('drobek-module-auth — sign-in', () => {
     await guard.admit(1, { app_id: 'app_other', workspace_id: 'ws_other', module: 'auth', kind: 'sign_in' });
 
     const t = createModuleTestContext(auth, { db, app: APP(), config: CONFIG, origin: `http://${HOST}`, mailGuard: guard });
-    const sent = await t.request('POST', '/send-code', { body: { email: 'ana@example.com' }, headers: { host: HOST } });
+    const sent = await t.request('POST', '/send-code', { body: await codeBody('ana@example.com'), headers: { host: HOST } });
     expect(sent.status, JSON.stringify(sent.body)).toBe(200);
     expect(t.emails.map((m) => [m.to, m.kind])).toEqual([[['ana@example.com'], 'sign_in']]);
     // The sign-in budget (2) is used up too: the pause is passed on as it is.
-    const refused = await t.request('POST', '/send-code', { body: { email: 'eva@firma.cz' }, headers: { host: HOST } });
+    const refused = await t.request('POST', '/send-code', { body: await codeBody('eva@firma.cz'), headers: { host: HOST } });
     expect(refused.status).toBe(503);
     expect(refused.body).toMatchObject({ error: 'unavailable', details: { reason: 'email_paused', class: 'sign_in' } });
     expect(refused.headers['Retry-After']).toBe('900');
@@ -238,7 +255,7 @@ describe('drobek-module-auth — sign-in', () => {
       details: { reason: 'email_paused', class: 'sign_in' },
     });
     const t = createModuleTestContext(auth, { db, app: APP(), config: CONFIG, origin: `http://${HOST}`, mailGuard: guard });
-    const send = () => t.request('POST', '/send-code', { body: { email: 'ana@example.com' }, headers: { host: HOST }, clientIp: '198.51.100.7' });
+    const send = async () => t.request('POST', '/send-code', { body: await codeBody('ana@example.com'), headers: { host: HOST }, clientIp: '198.51.100.7' });
     // More attempts than AUTH_CODES_PER_IP_15MIN (5) and AUTH_CODES_PER_EMAIL_HOUR (3):
     // every one is the pause, never 429 — nothing was sent, nothing is charged.
     for (let i = 0; i < 7; i++) {
@@ -272,7 +289,7 @@ describe('drobek-module-auth — sign-in', () => {
       },
     };
     const t = createModuleTestContext(auth, { db, app: APP(), config: CONFIG, origin: `http://${HOST}`, mailGuard: outage });
-    const send = () => t.request('POST', '/send-code', { body: { email: 'ana@example.com' }, headers: { host: HOST }, clientIp: '198.51.100.8' });
+    const send = async () => t.request('POST', '/send-code', { body: await codeBody('ana@example.com'), headers: { host: HOST }, clientIp: '198.51.100.8' });
     // More failures than AUTH_CODES_PER_EMAIL_HOUR (3): each one an error, never a silent "sent".
     for (let i = 0; i < 4; i++) {
       const res = await send();
@@ -292,6 +309,8 @@ describe('drobek-module-auth — sign-in', () => {
   });
 
   it("the app's hourly code cap is clamped to its share of the server's sign-in budget", async () => {
+    // All of these are new addresses; their own caps are not what is tested here.
+    for (const name of NEW_ADDRESS_CAPS) vi.stubEnv(name, '1000');
     expect(appHourlyCodeCap(100, 25)).toBe(25);
     expect(appHourlyCodeCap(10, 25)).toBe(10);
     expect(appHourlyCodeCap(100, undefined)).toBe(100);
@@ -306,22 +325,23 @@ describe('drobek-module-auth — sign-in', () => {
       limits: { AUTH_CODES_PER_IP_15MIN: 1000, AUTH_CODES_PER_IP_DAY: 1000, AUTH_ATTEMPTS_PER_IP_15MIN: 1000 },
     });
     for (let i = 0; i < 25; i++) {
-      const sent = await t.request('POST', '/send-code', { body: { email: `u${i}@example.org` }, headers: { host: HOST } });
+      const sent = await t.request('POST', '/send-code', { body: await codeBody(`u${i}@example.org`), headers: { host: HOST } });
       expect(sent.status, JSON.stringify(sent.body)).toBe(200);
     }
     // The 26th: the app's own brake pauses THIS app (15 min) — the server's
     // sign-in budget is not touched, so other apps keep signing people in.
-    const over = await t.request('POST', '/send-code', { body: { email: 'u25@example.org' }, headers: { host: HOST } });
+    const over = await t.request('POST', '/send-code', { body: await codeBody('u25@example.org'), headers: { host: HOST } });
     expect(over.status).toBe(503);
     expect(over.headers['Retry-After']).toBe('900');
     expect(t.emails).toHaveLength(25);
     await expect(guard.assertOpen({ app_id: 'app_other', workspace_id: 'ws_other', module: 'auth', kind: 'sign_in' })).resolves.toBeUndefined();
     await guard.admit(1, { app_id: 'app_other', workspace_id: 'ws_other', module: 'auth', kind: 'sign_in' });
+    for (const name of NEW_ADDRESS_CAPS) vi.stubEnv(name, '');
   });
 
   it('an allowed e-mail gets a code (scoped key, safe subject) → verify → session cookie + user → me', async () => {
     const t = ctx();
-    const sent = await t.request('POST', '/send-code', { body: { email: ' Ana@Example.com ' }, headers: { host: HOST } });
+    const sent = await t.request('POST', '/send-code', { body: await codeBody(' Ana@Example.com '), headers: { host: HOST } });
     expect(sent.status).toBe(200);
     expect(sent.body).toEqual({ sent: true, email: 'ana@example.com', expires_in: 600 });
     expect(await fake.get(`drobek:otp:eu:${appId}:code:${emailHash('ana@example.com')}`)).not.toBeNull();
@@ -364,7 +384,7 @@ describe('drobek-module-auth — sign-in', () => {
 
   it('the 6th wrong code (and even the right one after) → too_many_attempts; a concurrent flood is capped', async () => {
     const t = ctx();
-    await t.request('POST', '/send-code', { body: { email: 'ana@example.com' } });
+    await t.request('POST', '/send-code', { body: await codeBody('ana@example.com') });
     const code = /\b(\d{6})\b/.exec(t.emails[0].subject)![1];
     const wrong = code === '000000' ? '111111' : '000000';
     const errors: string[] = [];
@@ -378,7 +398,7 @@ describe('drobek-module-auth — sign-in', () => {
 
     // A fresh code, then 40 concurrent wrong guesses: at most 4 are evaluated, none succeeds.
     const t2 = ctx({ limits: { AUTH_ATTEMPTS_PER_IP_15MIN: 1000 } });
-    await t2.request('POST', '/send-code', { body: { email: 'x@firma.cz' } });
+    await t2.request('POST', '/send-code', { body: await codeBody('x@firma.cz') });
     const code2 = /\b(\d{6})\b/.exec(t2.emails[0].subject)![1];
     const wrong2 = code2 === '000000' ? '111111' : '000000';
     const flood = await Promise.all(
@@ -393,7 +413,7 @@ describe('drobek-module-auth — sign-in', () => {
     const t = ctx();
     expect((await signIn(t, 'boss@example.com')).body).toMatchObject({ user: { role: 'admin' } });
     expect((await signIn(t, 'builder@example.com')).body).toMatchObject({ user: { role: 'admin' } });
-    const viewer = await t.request('POST', '/send-code', { body: { email: 'viewer@example.com' } });
+    const viewer = await t.request('POST', '/send-code', { body: await codeBody('viewer@example.com') });
     expect(viewer).toMatchObject({ status: 403, body: { error: 'email_not_allowed' } });
   });
 
@@ -413,7 +433,7 @@ describe('drobek-module-auth — sign-in', () => {
     }
     // (ana is still in her 60 s code cooldown: a new send answers "sent" and sends nothing.)
     const before = t.emails.length;
-    expect((await t.request('POST', '/send-code', { body: { email: 'ana@example.com' } })).body).toMatchObject({ sent: true });
+    expect((await t.request('POST', '/send-code', { body: await codeBody('ana@example.com') })).body).toMatchObject({ sent: true });
     expect(t.emails.length).toBe(before);
     const c = await signIn(t, 'x@firma.cz');
     expect((await t.request('GET', '/me', { headers: { cookie: c.cookie } })).body).toMatchObject({ user: { email: 'x@firma.cz' } });
@@ -427,7 +447,7 @@ describe('drobek-module-auth — sign-in', () => {
     expect(me.body).toEqual({ user: null });
     const token = s.cookie.split('=')[1];
     expect(await fake.get(endUserSessionKey(appId, token))).toBeNull();
-    const send = await t.request('POST', '/send-code', { body: { email: 'ana@example.com' } });
+    const send = await t.request('POST', '/send-code', { body: await codeBody('ana@example.com') });
     expect(send).toMatchObject({ status: 403, body: { error: 'email_not_allowed' } });
   });
 
@@ -496,7 +516,7 @@ describe('drobek-module-auth — sign-in', () => {
 
   it('mutations need the SDK header and the app\'s own origin', async () => {
     const t = ctx();
-    const noSdk = await t.request('POST', '/send-code', { body: { email: 'ana@example.com' }, headers: { 'x-drobek-sdk': '' } });
+    const noSdk = await t.request('POST', '/send-code', { body: await codeBody('ana@example.com'), headers: { 'x-drobek-sdk': '' } });
     expect(noSdk).toMatchObject({ status: 403, body: { error: 'csrf_rejected' } });
     const foreign = await t.request('POST', '/verify', { body: { email: 'ana@example.com', code: '123456' }, headers: { origin: 'https://evil.example' } });
     expect(foreign).toMatchObject({ status: 403, body: { error: 'csrf_rejected' } });
@@ -505,25 +525,100 @@ describe('drobek-module-auth — sign-in', () => {
 
   it('limits: codes per IP (guard, per app) and END_USERS_MAX_PER_APP', async () => {
     const t = ctx({ limits: { AUTH_CODES_PER_IP_15MIN: 2 } });
-    expect((await t.request('POST', '/send-code', { body: { email: 'a1@firma.cz' } })).status).toBe(200);
-    expect((await t.request('POST', '/send-code', { body: { email: 'a2@firma.cz' } })).status).toBe(200);
-    const third = await t.request('POST', '/send-code', { body: { email: 'a3@firma.cz' } });
+    expect((await t.request('POST', '/send-code', { body: await codeBody('a1@firma.cz') })).status).toBe(200);
+    expect((await t.request('POST', '/send-code', { body: await codeBody('a2@firma.cz') })).status).toBe(200);
+    const third = await t.request('POST', '/send-code', { body: await codeBody('a3@firma.cz') });
     expect(third).toMatchObject({ status: 429, body: { error: 'rate_limited' } });
     expect(third.headers['Retry-After']).toBe('900');
 
     const capped = ctx({ limits: { END_USERS_MAX_PER_APP: 1 } });
     await signIn(capped, 'ana@example.com');
-    const second = await capped.request('POST', '/send-code', { body: { email: 'b@firma.cz' } });
+    const second = await capped.request('POST', '/send-code', { body: await codeBody('b@firma.cz') });
     expect(second).toMatchObject({ status: 429, body: { error: 'limit_exceeded' } });
     // An existing user still signs in.
-    expect((await capped.request('POST', '/send-code', { body: { email: 'ana@example.com' } })).status).toBe(200);
+    expect((await capped.request('POST', '/send-code', { body: await codeBody('ana@example.com') })).status).toBe(200);
+  });
+
+  it('a script that only posts an address is refused before the allowlist is looked at, and sends nothing', async () => {
+    const t = ctx({ config: { ...CONFIG, allow: { ...CONFIG.allow, anyone: true } } });
+    const otherApp = await solveProof(issueProofChallenge(otpScope('app_other')));
+    const dashboard = await solveProof(issueProofChallenge());
+    for (const email of ['ana@example.com', 'eve@example.com']) {
+      for (const proof of [undefined, 'x', otherApp, dashboard]) {
+        const res = await t.request('POST', '/send-code', { body: { email, ...(proof ? { proof } : {}) } });
+        expect(res).toMatchObject({ status: 403, body: { error: 'proof_required', details: { reason: 'invalid' } } });
+        // An sdk.js of an earlier release, cached as immutable, sends no proof: a reload must fetch the current one.
+        expect(res.headers['Clear-Site-Data']).toBe(proof === undefined ? '"cache"' : undefined);
+      }
+    }
+    expect(t.emails).toEqual([]);
+    const body = await codeBody('ana@example.com');
+    expect((await t.request('POST', '/send-code', { body })).status).toBe(200);
+    expect(await t.request('POST', '/send-code', { body: { ...body, email: 'eve@example.com' } })).toMatchObject({
+      status: 403,
+      body: { error: 'proof_required', details: { reason: 'stale' } },
+    });
+    expect(t.emails).toHaveLength(1);
+  });
+
+  it('drobek.auth.sendCode does the check by itself, starts it with providers(), and repeats a stale one', async () => {
+    const t = ctx();
+    const calls: string[] = [];
+    let spoil = false;
+    const core = createCore('auth', async (url, init) => {
+      const path = new URL(url, 'http://app.test').pathname.replace('/__drobek/v1/auth', '');
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      calls.push(`${init?.method} ${path}`);
+      if (path === '/send-code' && spoil) {
+        spoil = false;
+        // Somebody already used this answer.
+        await t.request('POST', '/send-code', { body: { email: 'nobody@example.com', proof: body!.proof } });
+      }
+      const res = await t.request(init!.method as 'GET' | 'POST', path, body ? { body } : {});
+      return new Response(JSON.stringify(res.body), { status: res.status, headers: { 'content-type': 'application/json' } });
+    });
+    const sdk = authSdk(core);
+    await sdk.providers();
+    await vi.waitFor(() => expect(calls).toEqual(['GET /providers', 'GET /challenge']));
+    expect(await sdk.sendCode('ana@example.com')).toMatchObject({ sent: true });
+    expect(calls.slice(2)).toEqual(['POST /send-code']);
+
+    calls.length = 0;
+    spoil = true;
+    expect(await sdk.sendCode('x@firma.cz')).toMatchObject({ sent: true });
+    expect(calls).toEqual(['GET /challenge', 'POST /send-code', 'GET /challenge', 'POST /send-code']);
+    expect(t.emails.map((m) => m.to[0])).toEqual(['ana@example.com', 'x@firma.cz']);
+    await expect(sdk.sendCode('eve@example.com')).rejects.toMatchObject({ code: 'email_not_allowed' });
+  });
+
+  it('an app open to anyone: addresses nobody named share a small cap and are answered as sent; named ones are not capped', async () => {
+    vi.stubEnv('OTP_NEW_HOURLY_MAX', '2');
+    const t = ctx({ config: { ...CONFIG, allow: { ...CONFIG.allow, anyone: true } }, limits: { AUTH_CODES_PER_IP_15MIN: 100 } });
+    for (let i = 0; i < 4; i += 1) {
+      const res = await t.request('POST', '/send-code', { body: await codeBody(`s${i}@example.net`) });
+      expect(res).toMatchObject({ status: 200, body: { sent: true, email: `s${i}@example.net`, expires_in: 600 } });
+    }
+    expect(t.emails).toHaveLength(2);
+    for (const email of ['ana@example.com', 'y@firma.cz', 'boss@example.com', 'viewer@example.com']) {
+      expect((await t.request('POST', '/send-code', { body: await codeBody(email) })).status, email).toBe(200);
+    }
+    expect(t.emails).toHaveLength(6);
+    vi.stubEnv('OTP_NEW_HOURLY_MAX', '');
+  });
+
+  it('an undeliverable domain is refused before anything is sent', async () => {
+    vi.stubEnv('EMAIL_DOMAIN_CHECK', 'on');
+    const t = ctx();
+    expect(await t.request('POST', '/send-code', { body: await codeBody('ana@example.com') })).toMatchObject({ status: 400, body: { error: 'invalid_request' } });
+    expect(t.emails).toEqual([]);
+    vi.stubEnv('EMAIL_DOMAIN_CHECK', '');
   });
 
   it('the attempts limit counts send-code + verify per IP', async () => {
     const t = ctx({ limits: { AUTH_ATTEMPTS_PER_IP_15MIN: 2 } });
     await t.request('POST', '/verify', { body: { email: 'ana@example.com', code: '123456' } });
     await t.request('POST', '/verify', { body: { email: 'ana@example.com', code: '123456' } });
-    const third = await t.request('POST', '/send-code', { body: { email: 'ana@example.com' } });
+    const third = await t.request('POST', '/send-code', { body: await codeBody('ana@example.com') });
     expect(third).toMatchObject({ status: 429, body: { error: 'rate_limited' } });
   });
 

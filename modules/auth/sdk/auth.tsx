@@ -70,6 +70,11 @@ function errorCode(err: unknown): string {
     : '';
 }
 
+/** The server cannot send any e-mail at the moment. */
+function emailIsDown(err: unknown): boolean {
+  return (err as { details?: { reason?: unknown } } | null)?.details?.reason === 'email_down';
+}
+
 function messageFor(err: unknown, step: 'email' | 'code' | 'session' | 'provider'): string {
   switch (errorCode(err)) {
     case 'provider_not_enabled':
@@ -90,7 +95,10 @@ function messageFor(err: unknown, step: 'email' | 'code' | 'session' | 'provider
       return 'Too many wrong codes. Request a new code.';
     case 'limit_exceeded':
       return 'This app cannot take new users right now.';
+    case 'proof_required':
+      return 'The automatic check of this form did not finish. Reload the page and try again.';
     case 'unavailable':
+      if (emailIsDown(err)) return 'Sign-in e-mails cannot be sent right now. Use another way to sign in if there is one, or try again later.';
       return 'Sign-in is unavailable right now. Try again in a moment.';
     case 'invalid_request':
       return step === 'code' ? 'Enter the 6-digit code from the e-mail.' : 'Enter a valid e-mail address.';
@@ -197,7 +205,9 @@ function LoginForm({ title }: { title: string }) {
       setEmail(sent.email);
       setCode('');
       setStep('code');
-      setNote(`We sent a 6-digit code to ${sent.email}. It is valid for ${Math.round(sent.expires_in / 60)} minutes.`);
+      setNote(
+        `A 6-digit code is on its way to ${sent.email}, if that address can sign in here. It is valid for ${Math.round(sent.expires_in / 60)} minutes. Nothing after a minute or two? Look in the spam folder, then send a new code.`
+      );
     } catch (err) {
       setError(messageFor(err, 'email'));
     } finally {

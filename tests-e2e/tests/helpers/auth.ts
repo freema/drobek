@@ -7,6 +7,8 @@ import {
 } from '@playwright/test';
 import { Redis } from 'ioredis';
 import { TEST_ENV } from '../../playwright.config';
+import { answerChallenge, challengeOf } from '../../sign-in-proof.mjs';
+import { hostRequest } from './apps-host';
 
 /**
  * Shared helpers for the auth specs (auth-flow, auth-google) — mailpit
@@ -79,6 +81,20 @@ export async function pollLoginCode(
     await new Promise((r) => setTimeout(r, 300));
   }
   throw new Error(`no login-code email for ${email} within ${timeoutMs}ms`);
+}
+
+/** The form fields a page posts to /login for `email`, its automatic check done. */
+export async function loginForm(request: APIRequestContext, email: string): Promise<{ email: string; proof: string }> {
+  const page = await request.get('/login');
+  expect(page.status(), '/login').toBe(200);
+  return { email, proof: await answerChallenge(challengeOf(await page.text())) };
+}
+
+/** The body drobek.auth.sendCode posts on an app host for `email`, its automatic check done. */
+export async function sendCodeBody(host: string, email: string): Promise<{ email: string; proof: string }> {
+  const r = await hostRequest(host, '/__drobek/v1/auth/challenge');
+  expect(r.status, r.body).toBe(200);
+  return { email, proof: await answerChallenge((JSON.parse(r.body) as { challenge: string }).challenge) };
 }
 
 const LOCAL_REDIS_HOSTS = ['localhost', '127.0.0.1', 'redis'];

@@ -5,7 +5,7 @@ import { expect, test, type APIRequestContext, type BrowserContext } from '@play
 import { Redis } from 'ioredis';
 import { APPS_URL_SCHEME, BASE_URL_WEB } from '../playwright.config';
 import { hostRequest, previewHost, urlOf, type Raw } from './helpers/apps-host';
-import { MAILPIT_URL, mailpitMessagesFor, ownClientIpHeaders, resetRateLimitBucket, skipUnlessLocal } from './helpers/auth';
+import { MAILPIT_URL, mailpitMessagesFor, ownClientIpHeaders, resetRateLimitBucket, sendCodeBody, skipUnlessLocal } from './helpers/auth';
 import { callTool, mcpClient, type McpClient } from './helpers/mcp';
 import { withDb } from './helpers/seed';
 
@@ -178,7 +178,7 @@ async function pollCode(request: APIRequestContext, email: string, appName: stri
 
 /** send-code → the Mailpit code → verify; the Cookie header value. */
 async function apiSignIn(request: APIRequestContext, host: string, email: string, appName: string): Promise<string> {
-  const sent = await post(host, '/auth/send-code', { email });
+  const sent = await post(host, '/auth/send-code', await sendCodeBody(host, email));
   expect(sent.status, sent.body).toBe(200);
   const code = await pollCode(request, email, appName);
   const verified = await post(host, '/auth/verify', { email, code });
@@ -545,7 +545,7 @@ test.describe('platform modules forms + email @local', () => {
       expect(JSON.parse(again.body)).toMatchObject({ details: { reason: 'email_paused' } });
 
       // Sign-in codes have their own budget: a fresh address still gets its code.
-      const signIn = await post(formsHost, '/auth/send-code', { email: CAROL });
+      const signIn = await post(formsHost, '/auth/send-code', await sendCodeBody(formsHost, CAROL));
       expect(signIn.status, signIn.body).toBe(200);
       expect(await pollCode(request, CAROL, FORMS_APP)).toMatch(/^\d{6}$/);
       expect(await redis.pttl(MAIL_SIGNIN_PAUSE)).toBe(-2);
@@ -587,7 +587,7 @@ test.describe('platform modules forms + email @local', () => {
       expect(await pollMails(request, mcp.email, `New "share" submission — ${EMAIL_APP}`)).toHaveLength(1);
       expect(await redis.pttl(MAIL_NOTIFY_PAUSE)).toBe(-2);
       // Sign-in codes of app 1 are not part of its share.
-      const signIn = await post(formsHost, '/auth/send-code', { email: DAVE });
+      const signIn = await post(formsHost, '/auth/send-code', await sendCodeBody(formsHost, DAVE));
       expect(signIn.status, signIn.body).toBe(200);
       expect(await pollCode(request, DAVE, FORMS_APP)).toMatch(/^\d{6}$/);
     } finally {

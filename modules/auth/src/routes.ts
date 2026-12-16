@@ -1,7 +1,9 @@
 /**
  * `/__drobek/v1/auth/…` on every app host:
  *
- *   POST send-code { email }        → e-mail a 6-digit code (allowlist first)
+ *   GET  challenge                  → { challenge } the automatic check the
+ *                                     page solves before send-code
+ *   POST send-code { email, proof } → e-mail a 6-digit code (proof, then allowlist)
  *   POST verify    { email, code }  → session cookie + { user }
  *   GET  me                         → { user | null } (+ rolls the session)
  *   POST logout                     → { ok: true } (+ clears the cookie)
@@ -25,10 +27,15 @@ import {
   checkOtpRequest,
   consumeEmailLoginCode,
   createEmailLoginCode,
+  isKnownAddress,
+  issueProofChallenge,
   logOtpSent,
   maskEmail,
   otpGuardLimitsFromEnv,
+  redeemProof,
   releaseOtpCooldown,
+  timedSend,
+  waitLikeASend,
   type OtpGuardLimits,
 } from '@drobek/auth';
 import { pathRouting } from '@drobek/apps';
@@ -52,6 +59,7 @@ import {
   type ModuleRouter,
 } from '@drobek/modules';
 import { dbErrorForLog } from '@drobek/db';
+import { mailTransportDown, undeliverableDomain } from '@drobek/email';
 import type { AuthSignedInObserver } from '@drobek/modules';
 import { EMAIL_CODE_KEY, decideSignIn, methodEnabled, type AccessResult, type AuthConfig } from './config.js';
 import { currentUser } from './current.js';
@@ -79,7 +87,7 @@ const ATTEMPT_WINDOW_MS = 15 * 60_000;
 const MAX_NAME = 60;
 
 const emailField = z.string().trim().toLowerCase().max(254).pipe(z.email({ message: 'must be an e-mail address' }));
-const sendCodeBody = z.strictObject({ email: emailField });
+const sendCodeBody = z.strictObject({ email: emailField, proof: z.string().max(200).optional() });
 const verifyBody = z.strictObject({
   email: emailField,
   code: z.string().trim().regex(/^\d{6}$/, 'must be the 6-digit code from the e-mail'),
@@ -186,6 +194,43 @@ async function checkSignIn(
   return { access, existing };
 }
 
+/**
+ * The page did the automatic check (`GET challenge`), or the request is
+ * refused before anything is looked up or sent. A request without any proof
+ * may come from an sdk.js of an earlier release that the browser keeps as
+ * immutable: `Clear-Site-Data` drops it, so reloading the page is enough.
+ */
+async function assertProof(proof: string | undefined, scope: string, ip: string | undefined): Promise<void> {
+  const result = await redeemProof(proof, { scope, ip });
+  if (result.ok) return;
+  if (result.reason === 'unavailable') throw new ModuleError('unavailable', 'Sign-in is unavailable right now. Try again in a moment.');
+  throw new ModuleError('proof_required', 'The automatic check of this form is missing. Reload the page and try again. Code must use drobek.auth.sendCode(email) or <LoginGate>.', {
+    status: 403,
+    details: { reason: result.reason },
+    ...(proof === undefined ? { headers: { 'Clear-Site-Data': '"cache"' } } : {}),
+  });
+}
+
+/** The server's mail is down for everyone (@drobek/email mail-health). */
+function mailDown(): ModuleError {
+  return new ModuleError('unavailable', 'Sign-in e-mails cannot be sent right now. This is a problem of this server, not of the address. Try again later.', {
+    details: { reason: 'email_down' },
+    headers: { 'Retry-After': '900' },
+  });
+}
+
+/**
+ * Did somebody of this app name the address: it has signed in here before,
+ * the allowlist or the admins contain it or its domain, or the person has a
+ * drobek account? Otherwise only `allow.anyone` lets it in, and it is a new
+ * address for the OTP guard.
+ */
+async function knownToApp(ctx: Ctx, email: string, existing: AuthUserRow | null): Promise<boolean> {
+  const account = await isKnownAddress(email);
+  const named = decideSignIn({ config: { ...ctx.config, allow: { ...ctx.config.allow, anyone: false } }, email, workspaceEditor: false });
+  return account || named.allowed || existing !== null;
+}
+
 function sessionCookie(token: string, appId: string): Record<string, string> {
   return {
     'Set-Cookie': endUserCookieHeader(token, { maxAgeSec: END_USER_SESSION_TTL_SEC }, endUserCookiesSecure(), endUserCookieScope(appId)),
@@ -207,23 +252,39 @@ function pathRoutingOn(): boolean {
 export function registerRoutes(r: ModuleRouter<AuthConfig>): void {
   const attempts = { bucket: 'attempts', max: 'AUTH_ATTEMPTS_PER_IP_15MIN', windowMs: ATTEMPT_WINDOW_MS, per: 'ip' as const };
 
+  r.get('/challenge', { rule: 'public' }, (_req, ctx) =>
+    respond(200, { challenge: issueProofChallenge(otpScope(ctx.app.id)) }, { 'Cache-Control': 'no-store' })
+  );
+
   r.post('/send-code', { rule: 'public', body: sendCodeBody, rateLimit: attempts, maxBodyBytes: 1024 }, async (req, ctx) => {
     const email = req.body.email;
     assertEmailCodeOn(ctx);
-    await checkSignIn(ctx, email);
-
     const scope = otpScope(ctx.app.id);
     const ip = req.clientIp ?? undefined;
+    await assertProof(req.body.proof, scope, ip);
+    const { existing } = await checkSignIn(ctx, email);
+    if (await undeliverableDomain(email)) {
+      throw new ModuleError('invalid_request', 'This address cannot receive e-mail: its domain has no mail server.', {
+        details: [{ path: 'email', message: 'the domain has no mail server' }],
+      });
+    }
+
+    const known = await knownToApp(ctx, email, existing);
     const sent = { sent: true as const, email, expires_in: CODE_TTL_S };
     // The OTP counters are only READ here and charged once the code went out:
     // a send the module e-mail guard refuses (paused, the app's
     // share used up) costs the user nothing, so retries during a pause do not
     // leave them limited after it.
-    const decision = await checkOtpRequest({ ip, email, limits: await guardLimits(ctx), scope });
+    const decision = await checkOtpRequest({ ip, email, limits: await guardLimits(ctx), scope, known });
     if (!decision.ok) {
-      // A code went out a moment ago (cooldown) or this address had its
-      // hourly share: answer exactly like a send and send nothing new.
-      if (decision.kind === 'redirect_verify') return sent;
+      // A code went out a moment ago (cooldown), this address had its hourly
+      // share or new addresses theirs: answer exactly like a send, after as
+      // long as one takes, and send nothing new.
+      if (decision.kind === 'redirect_verify') {
+        await waitLikeASend();
+        if (await mailTransportDown()) throw mailDown();
+        return sent;
+      }
       if (decision.status === 429) {
         throw new ModuleError('rate_limited', 'Too many sign-in codes from here. Try again later.', {
           headers: { 'Retry-After': decision.reason === 'ip_short' ? '900' : '3600' },
@@ -238,14 +299,15 @@ export function registerRoutes(r: ModuleRouter<AuthConfig>): void {
     const appName = await appDisplayName(ctx.db, ctx.app.id, ctx.app.slug);
     const message = signInEmail({ appName, host: safeHost(req.header('host')), code });
     try {
-      const out = await ctx.email.send({ to: { signInAddress: email }, ...message });
+      const out = await timedSend(() => ctx.email.send({ to: { signInAddress: email }, ...message }));
       if (out.sent !== 1) throw new Error('the address was not accepted');
     } catch (err) {
-      await releaseOtpCooldown(email, scope);
+      await releaseOtpCooldown(email, scope, { ip, known });
       // The server's sign-in e-mail budget is used up: pass the
       // pause on as it is (details.reason email_paused + Retry-After).
       if (isModuleError(err) && (err.details as { reason?: unknown } | undefined)?.reason === 'email_paused') throw err;
       ctx.log.error('auth: sign-in e-mail failed', { app_id: ctx.app.id, email: maskEmail(email), error: dbErrorForLog(err) });
+      if (await mailTransportDown()) throw mailDown();
       throw new ModuleError('unavailable', 'The sign-in e-mail could not be sent. Try again in a moment.');
     }
     await chargeOtpRequest({ ip, email, scope });

@@ -105,6 +105,15 @@ services:
       OTP_EMAIL_HOURLY_LIMIT: ${OTP_EMAIL_HOURLY_LIMIT:-50}
       OTP_EMAIL_COOLDOWN_MS: ${OTP_EMAIL_COOLDOWN_MS:-5000}
       OTP_GLOBAL_HOURLY_MAX: ${OTP_GLOBAL_HOURLY_MAX:-1000}
+      # Addresses without an account (prod defaults: 20 / 60 / 5 / 10).
+      OTP_NEW_HOURLY_MAX: ${OTP_NEW_HOURLY_MAX:-1000}
+      OTP_NEW_DAILY_MAX: ${OTP_NEW_DAILY_MAX:-5000}
+      OTP_NEW_NETWORK_HOURLY_MAX: ${OTP_NEW_NETWORK_HOURLY_MAX:-1000}
+      OTP_NEW_NETWORK_DAILY_MAX: ${OTP_NEW_NETWORK_DAILY_MAX:-5000}
+      # The sign-in form's automatic check (prod defaults: 17 bits, 2000 ms).
+      OTP_PROOF_BITS: ${OTP_PROOF_BITS:-12}
+      OTP_PROOF_MIN_AGE_MS: ${OTP_PROOF_MIN_AGE_MS:-200}
+      EMAIL_DOMAIN_CHECK: ${EMAIL_DOMAIN_CHECK:-}
       # Per-IP code checks on /login/verify (prod default 30 / 900 s).
       OTP_VERIFY_IP_LIMIT: ${OTP_VERIFY_IP_LIMIT:-500}
       # Google login against the local mock (`task mock:google`, port 3049): the

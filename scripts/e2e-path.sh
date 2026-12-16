@@ -70,6 +70,7 @@ docker run -d --name "$P-drobek" --network "$NET" --network-alias drobek \
   -e EMAIL_FROM='drobek <no-reply@drobek.test>' \
   -e FILES_DIR=/data/files -e ASSETS_DIR=/data/assets -e DROBEK_MODULES_DIR=/data/modules \
   -e DROBEK_MODULES=auth,email,forms,data,proxy,files,sync,oidc,webhooks \
+  -e EMAIL_DOMAIN_CHECK=off -e OTP_PROOF_MIN_AGE_MS=200 \
   -e OTP_VERIFY_IP_LIMIT=500 -e OTP_IP_SHORT_LIMIT=300 -e OTP_IP_DAILY_LIMIT=500 \
   -e AUTH_CODES_PER_IP_15MIN=300 -e AUTH_ATTEMPTS_PER_IP_15MIN=500 \
   "$IMAGE" >/dev/null

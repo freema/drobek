@@ -36,7 +36,8 @@ export default function LoginVerifyRoute() {
     <PlatformPage page="login-verify">
       <h1>Enter your code</h1>
       <p className="drobek-hint">
-        We sent a 6-digit code to <b>{masked}</b>. It is valid for 10 minutes.
+        If <b>{masked}</b> can sign in here, a 6-digit code is on its way to it. It is valid for 10 minutes. Nothing
+        after a minute or two? Look in the spam folder, then request a new code.
       </p>
 
       {actionData?.error ? (

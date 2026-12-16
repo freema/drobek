@@ -1,5 +1,22 @@
 # Changelog — drobek (core)
 
+## Unreleased
+
+Hardening of every form that e-mails a sign-in code. No migrations. New env vars, all optional: `OTP_PROOF_BITS` (17), `OTP_PROOF_MIN_AGE_MS` (2000), `OTP_NEW_NETWORK_HOURLY_MAX` (5), `OTP_NEW_NETWORK_DAILY_MAX` (10), `OTP_NEW_HOURLY_MAX` (20), `OTP_NEW_DAILY_MAX` (60) and `EMAIL_DOMAIN_CHECK` (on in production). Read before upgrading: if your users' mail domain exists only inside your network, set `EMAIL_DOMAIN_CHECK=off`; before an event or launch that brings many new accounts, raise `OTP_NEW_*`; a script that posts to `/login` or to an app's `/__drobek/v1/auth/send-code` itself stops getting codes (use an API key, `drobek.auth.sendCode` or `<LoginGate>`).
+
+### Security
+- **A script cannot make drobek e-mail sign-in codes to strangers any more**: the dashboard's `/login` and the `auth` module's `send-code` send a code only after the page answered a challenge the server signed for that form (single use, 30 minutes, at least 2 seconds old, with a proof-of-work the browser solves by itself in the background). Nobody has to solve or click anything and no third party is involved. The dashboard form needs JavaScript for it and says so without it. Published apps need no change: their pages load the current SDK. A browser that still keeps an older SDK in its cache gets an error on the first try and works after a reload.
+- **Addresses without an account or invite have small limits of their own**, per network (IPv4 /24, IPv6 /64, over the dashboard and all apps together) and in total, so a slow run from many IPs stays small. Accounts and invited people are not affected. At a limit the form answers as if a code went out, after about the time of a send, so it does not tell who has an account.
+- **No code is sent to a domain that cannot receive mail**: reserved names, unknown domains, a null MX, or neither MX nor address. A DNS failure never blocks a sign-in.
+
+### Added
+- **An alert when the mail transport refuses everything** (the provider disabled the account, a wrong password or API key): one `email_transport_down` ALERT line and one `fatal` event for the error reporter, at most once a day while it lasts, instead of an error per attempt; `/healthz` has a new field `mail` (`up` / `down`; `ok` and the status do not depend on it). The next message that goes out clears it.
+- **The sign-in form says so**: while mail is down it tells people the problem is on the server's side and points to Google sign-in if it is on. `<LoginGate>` says the same.
+
+### Changed
+- The page after `/login` and `<LoginGate>` say a code is on its way if the address can sign in, and what to do when none arrives.
+- `auth` module: new route `GET challenge` and error code `proof_required` (403).
+
 ## v0.14.2 — 2026-12-06
 
 The tag v0.14.1 was not released: its release gates refused two high-severity advisories published for `react-router` after v0.14.0; v0.14.2 carries the fix and is otherwise v0.14.1. No migrations, no new env vars.

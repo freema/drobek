@@ -12,10 +12,12 @@
  * it); in production a missing SMTP config is an error. Resend without
  * RESEND_API_KEY is always an error (the server refuses to start that way).
  * A failed send also goes to the operator's error reporter (ERROR_REPORTER,
- * addresses redacted) before it reaches the caller.
+ * addresses redacted) before it reaches the caller; when the transport refuses
+ * everything, that is one alert a day (mail-health.server.ts).
  */
 import type { SendMailOptions } from 'nodemailer';
 import { reportError } from '@drobek/core';
+import { noteTransportFailure, noteTransportSuccess } from './mail-health.server.js';
 import { sendViaModuleTransport } from './module-transport.server.js';
 import { sendViaResend } from './resend.server.js';
 import { getEmailFrom, getSmtpTransport, smtpConfigured } from './smtp.server.js';
@@ -76,9 +78,11 @@ export function messageFor(mail: OutgoingEmail, env: NodeJS.ProcessEnv = process
 /** Deliver `mail`; 'not_configured' when SMTP is not set up in dev (nothing was sent). */
 export async function sendEmail(mail: OutgoingEmail, env: NodeJS.ProcessEnv = process.env): Promise<'sent' | 'not_configured'> {
   try {
-    return await deliver(mail, env);
+    const result = await deliver(mail, env);
+    if (result === 'sent') void noteTransportSuccess(env);
+    return result;
   } catch (err) {
-    void reportError({ message: 'e-mail could not be sent', error: err, context: { kind: 'email' } });
+    if (!(await noteTransportFailure(err, env))) void reportError({ message: 'e-mail could not be sent', error: err, context: { kind: 'email' } });
     throw err;
   }
 }

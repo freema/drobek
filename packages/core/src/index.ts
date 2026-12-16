@@ -8,7 +8,7 @@ export {
 export { coreVersion, CORE_VERSION, type CoreVersion } from './version.js';
 export { getRedis, healthRedisPing, closeRedis } from './redis.js';
 export { hitFixedWindow, peekFixedWindow, type FixedWindowHit, type FixedWindowRedis } from './fixed-window.js';
-export { perIpLimitKey } from './client-ip.js';
+export { ipNetwork, perIpLimitKey } from './client-ip.js';
 export {
   createConsoleLogger,
   noopLogger,
