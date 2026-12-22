@@ -89,10 +89,13 @@
 # → Actions → Variables). Without the variable the npm job is skipped.
 name: CI
 
+# Runs on release tags only. A push to `main` starts nothing: run the checks
+# locally (`task check`, `task e2e:image`) and start this workflow by hand
+# (Actions → CI → Run workflow) when the `edge` image should follow `main`.
 on:
   push:
-    branches: [main]
     tags: ['v*']
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}

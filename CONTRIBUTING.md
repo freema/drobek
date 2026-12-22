@@ -90,8 +90,8 @@ task e2e      # Playwright against the dev stack, when you changed behaviour
 ```
 
 - One topic per pull request, against `main`, with tests for what changed.
-- GitHub runs the `task check` pieces (without e2e) on every pull request;
-  a first-time contributor's run starts once I approve it.
+- Run `task check` yourself before you open it: no check starts on GitHub for
+  a pull request (Actions capacity is limited); I run them by hand on review.
 - A release tag also runs the release gate
   ([`docs/SELF-HOSTING.md` → Image tags](./docs/SELF-HOSTING.md#image-tags)):
   a production dependency with a high or critical advisory
