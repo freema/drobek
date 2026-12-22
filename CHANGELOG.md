@@ -1,5 +1,13 @@
 # Changelog — drobek (core)
 
+## v0.15.2 — 2026-12-22
+
+No migrations, no new env vars. A collection schema is held to three new limits (below); a collection whose stored schema breaks one answers 404 until the schema is fixed, and the module's config issues name it. Record validation reports the first error only.
+
+### Security
+- **A collection's JSON Schema is bounded** (`data` module): a schema is written by the app's agent and runs in the server process on every write, and one that was expensive to evaluate could hold up every other request. Now every `pattern`, `patternProperties` and `propertyNames` pattern runs on a linear-time engine (RE2, the pure-JavaScript `re2js` 2.11.0); a pattern with a lookahead, a lookbehind or a backreference is refused with `invalid_schema` and the reason. A `$ref` must be a pointer into the same schema (`#/$defs/<name>`) and may not reach a schema that contains it; `$dynamicRef` and `$recursiveRef` are refused; the schema with every reference written out may hold at most 10 000 subschemas. `configure_module` refuses such a schema before anything is stored. Validation stops at the first error, so a `validation_failed` answer lists one field, not all of them. `docs/SECURITY.md` "Collection schemas".
+- **Security headers on every response of the dashboard host**: `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin` for the dashboard, `/oauth/authorize` and `/mcp` (until now only two pages forbade framing), and `Strict-Transport-Security: max-age=31536000` when `PUBLIC_APP_URL` is https. A route that sets one of them keeps its own value; app hosts are unchanged. `docs/SECURITY.md` "Framing the dashboard".
+
 ## v0.15.1 — 2026-12-16
 
 No migrations, no new env vars.
