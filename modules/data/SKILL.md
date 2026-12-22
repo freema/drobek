@@ -114,7 +114,7 @@ export interface Api {
 ```
 
 Config: `collections.<name>` (≤ 100; `^[A-Za-z][A-Za-z0-9_-]{0,63}$`) → `schema?` (JSON Schema; validates
-writes; only its properties filter/sort) and `rules?` per op `read | create | update | delete`: `public | user |
+writes; only its properties filter/sort; no lookaround or backreference in a `pattern`, no recursive `$ref`) and `rules?` per op `read | create | update | delete`: `public | user |
 owner | admin | none`, joined with `|`. Merge patch: send only changes, `null` deletes. `_…` fields you send
 are dropped. REST: `/__drobek/v1/data/<collection>[/<id>]`; `subscribe` = `GET …/<collection>/events` (SSE).
 As the owner (the rules do not apply): `query_data({ app_id, collection })` reads ≤ 100 records as untrusted

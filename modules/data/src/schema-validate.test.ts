@@ -127,3 +127,121 @@ describe('compiled validators are cached by content', () => {
     expect(schemaCompileStats.compiles - before).toBe(1);
   });
 });
+
+describe('a collection schema cannot make validation slow', () => {
+  const elapsed = (fn: () => void): number => {
+    const t0 = performance.now();
+    try {
+      fn();
+    } catch {
+      // a refusal is as good as a quick verdict
+    }
+    return performance.now() - t0;
+  };
+
+  it('a nested-quantifier pattern is matched in linear time', () => {
+    const schema = { type: 'object', properties: { s: { type: 'string', pattern: '^(a+)+$' } } };
+    expect(elapsed(() => validateDocument(schema, { s: `${'a'.repeat(28)}!` }))).toBeLessThan(250);
+    expect(() => validateDocument(schema, { s: 'aaaa' })).not.toThrow();
+    expect(() => validateDocument(schema, { s: 'aab' })).toThrowError(DataError);
+  });
+
+  it('patternProperties and propertyNames run on the same engine', () => {
+    const schema = {
+      type: 'object',
+      patternProperties: { '^(x+)+$': { type: 'number' } },
+      propertyNames: { pattern: '^([a-z]+)+$' },
+    };
+    expect(elapsed(() => validateDocument(schema, { [`${'x'.repeat(28)}!`]: 1 }))).toBeLessThan(250);
+    expect(() => validateDocument(schema, { xxx: 1, abc: 'free' })).not.toThrow();
+    expect(() => validateDocument(schema, { xxx: 'not a number' })).toThrowError(DataError);
+  });
+
+  it('everyday patterns keep working, Unicode included', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' },
+        zip: { type: 'string', pattern: '^\\d{3} ?\\d{2}$' },
+        name: { type: 'string', pattern: '^\\p{Lu}\\p{L}+$' },
+      },
+    };
+    expect(() => validateDocument(schema, { slug: 'my-first-post', zip: '110 00', name: 'Žofie' })).not.toThrow();
+    expect(() => validateDocument(schema, { slug: 'Not A Slug' })).toThrowError(DataError);
+    expect(() => validateDocument(schema, { name: 'žofie' })).toThrowError(DataError);
+  });
+
+  it('refuses a pattern the linear engine cannot run, naming the reason', () => {
+    for (const pattern of ['^(?=.*\\d).{8,}$', '^(a)\\1$', '(?<!x)y']) {
+      try {
+        compileSchema({ type: 'object', properties: { s: { type: 'string', pattern } } });
+        throw new Error('should have thrown');
+      } catch (err) {
+        expect((err as DataError).code).toBe('invalid_schema');
+        expect((err as DataError).message).toMatch(/lookahead|lookbehind|backreference/);
+      }
+    }
+  });
+
+  it('refuses a schema that refers to itself', () => {
+    const selfRef = { type: 'object', properties: { child: { $ref: '#' } } };
+    const viaDefs = {
+      type: 'object',
+      properties: { tree: { $ref: '#/$defs/node' } },
+      $defs: { node: { anyOf: [{ $ref: '#/$defs/node' }, { type: 'array', items: { $ref: '#/$defs/node' } }] } },
+    };
+    for (const schema of [selfRef, viaDefs]) {
+      try {
+        compileSchema(schema);
+        throw new Error('should have thrown');
+      } catch (err) {
+        expect((err as DataError).code).toBe('invalid_schema');
+        expect((err as DataError).message).toMatch(/refers to itself/);
+      }
+    }
+    expect(dataConfigSchema.safeParse({ collections: { tree: { schema: viaDefs } } }).success).toBe(false);
+  });
+
+  it('refuses references that multiply into a huge schema', () => {
+    const $defs: Record<string, unknown> = { d0: { type: 'string' } };
+    for (let i = 1; i <= 40; i += 1) $defs[`d${i}`] = { anyOf: [{ $ref: `#/$defs/d${i - 1}` }, { $ref: `#/$defs/d${i - 1}` }] };
+    const schema = { type: 'object', properties: { v: { $ref: '#/$defs/d40' } }, $defs };
+    let code = '';
+    const ms = elapsed(() => {
+      try {
+        validateDocument(schema, { v: 1 });
+      } catch (err) {
+        code = (err as DataError).code;
+        throw err;
+      }
+    });
+    expect(code).toBe('invalid_schema');
+    expect(ms).toBeLessThan(250);
+  });
+
+  it('refuses references outside the schema and dynamic references', () => {
+    for (const schema of [
+      { type: 'object', properties: { a: { $ref: 'https://example.com/schema.json' } } },
+      { type: 'object', properties: { a: { $dynamicRef: '#node' } } },
+      { type: 'object', properties: { a: { $recursiveRef: '#' } } },
+    ]) {
+      expect(() => compileSchema(schema)).toThrowError(DataError);
+    }
+  });
+
+  it('keeps plain references to shared definitions working', () => {
+    const schema = {
+      type: 'object',
+      properties: { home: { $ref: '#/$defs/address' }, work: { $ref: '#/definitions/address2' } },
+      $defs: { address: { type: 'object', required: ['city'], properties: { city: { type: 'string' } } } },
+      definitions: { address2: { $ref: '#/$defs/address' } },
+    };
+    expect(() => validateDocument(schema, { home: { city: 'Brno' }, work: { city: 'Praha' } })).not.toThrow();
+    expect(() => validateDocument(schema, { home: {} })).toThrowError(DataError);
+  });
+
+  it('a data value that merely looks like a reference is not followed', () => {
+    const schema = { type: 'object', properties: { kind: { enum: [{ $ref: '#' }, 'x'], default: { $ref: '#' } } } };
+    expect(() => compileSchema(schema)).not.toThrow();
+  });
+});

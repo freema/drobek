@@ -28,7 +28,8 @@
     "@drobek/sdk": "workspace:*",
     "@paralleldrive/cuid2": "^2.2.2",
     "ajv": "^8.17.1",
-    "drizzle-orm": "^0.45.3"
+    "drizzle-orm": "^0.45.3",
+    "re2js": "2.11.0"
   },
   "devDependencies": {
     "@drobek/compile": "workspace:*",
