@@ -45,6 +45,9 @@ RUN pnpm --filter server deploy --prod --legacy /out \
 
 # --- runner: production image (no pnpm, no devDependencies, non-root).
 FROM node:22-alpine AS runner
+# Pick up Alpine security fixes that the base image has not been rebuilt with yet
+# (the release gate scans this image for fixable high and critical advisories).
+RUN apk upgrade --no-cache
 # The runtime needs only `node` — drop the bundled package managers.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* \
