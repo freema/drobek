@@ -7,6 +7,7 @@ import { DASHBOARD_BODY_CAP_EXEMPT_PATHS, installErrorReporter, resetErrorReport
 import { hasOwnBodyLimit } from '@drobek/dashboard/body-limits';
 import { createTlsAskHandler } from '@drobek/serving';
 import { createServerApp, type ServerApp } from './app.js';
+import { dashboardSecurityHeaders } from './security-headers.js';
 
 const ASK_TOKEN = 't'.repeat(40);
 const MAX_BODY = 64 * 1024;
@@ -20,6 +21,14 @@ let baseUrl: string;
 // the request → `request.formData()`).
 const rrHandler: RequestHandler = (req, res) => {
   if (req.path.startsWith('/explode')) throw new Error('handler blew up for zoe@corp.example');
+  if (req.path === '/own-headers') {
+    // The way @react-router/express writes a route's headers: append, never set.
+    res.append('Content-Security-Policy', "frame-ancestors 'none'");
+    res.append('X-Frame-Options', 'DENY');
+    res.append('Referrer-Policy', 'same-origin');
+    res.json({ rr: true });
+    return;
+  }
   if (req.path.startsWith('/form/')) {
     const body = createReadableStreamFromReadable(req);
     const init = { method: req.method, headers: { 'content-type': String(req.headers['content-type']) }, body, duplex: 'half' };
@@ -166,6 +175,34 @@ function raw(
     req.end();
   });
 }
+
+describe('security headers on the dashboard host', () => {
+  it('every dashboard response forbids framing and content sniffing, the OAuth consent page included', async () => {
+    for (const path of ['/oauth/authorize?client_id=x', '/login', '/health', '/explode/now']) {
+      const res = await fetch(`${baseUrl}${path}`);
+      expect(res.headers.get('x-frame-options'), path).toBe('DENY');
+      expect(res.headers.get('content-security-policy'), path).toBe("frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+      expect(res.headers.get('x-content-type-options'), path).toBe('nosniff');
+      expect(res.headers.get('referrer-policy'), path).toBe('strict-origin-when-cross-origin');
+      // PUBLIC_APP_URL is http here: no HSTS.
+      expect(res.headers.get('strict-transport-security'), path).toBeNull();
+    }
+  });
+
+  it("a route's own header wins and is not doubled", async () => {
+    const res = await fetch(`${baseUrl}/own-headers`);
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('content-security-policy')).toBe("frame-ancestors 'none'");
+    expect(res.headers.get('referrer-policy')).toBe('same-origin');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('HSTS only when the dashboard is served over https, and never for subdomains', () => {
+    expect(dashboardSecurityHeaders('https://drobek.example')['Strict-Transport-Security']).toBe('max-age=31536000');
+    expect(dashboardSecurityHeaders('http://localhost:3000')['Strict-Transport-Security']).toBeUndefined();
+    expect(dashboardSecurityHeaders(undefined)['Strict-Transport-Security']).toBeUndefined();
+  });
+});
 
 describe('apps origin dispatch + dashboard CSRF', () => {
   it('a host under APPS_DOMAIN never reaches React Router, /mcp or /health', async () => {

@@ -4,6 +4,7 @@ import { coreVersion, dashboardMaxBodyBytes, reportError, withBodyLimit } from '
 import { hasOwnBodyLimit } from '@drobek/dashboard/body-limits';
 import { mountMcpResource, type McpEndpoint } from '@drobek/oauth/resource';
 import { TLS_ASK_PATH, createAppsHostMiddleware, createTlsAskHandler } from '@drobek/serving';
+import { createSecurityHeadersMiddleware } from './security-headers.js';
 import express, {
   type Express,
   type NextFunction,
@@ -56,6 +57,8 @@ export type ServerApp = Express & { mcp: McpEndpoint };
  *     app host (`<slug>[--preview|--v<N>].<APPS_DOMAIN>`) is answered there and
  *     never reaches anything below — no dashboard route, no /mcp, no session
  *     code. The dashboard host never serves app files (there is no app route).
+ *     Right after it, every response of the dashboard host gets the default
+ *     security headers (security-headers.ts) unless the route set its own.
  *  2. the asset upload URLs (`/api/assets/upload/<token>`): the
  *     token in the path is the whole authorization (single use, no cookie is
  *     read), so they sit before the Origin check — `curl -T` sends no Origin;
@@ -75,6 +78,8 @@ export function createServerApp(opts: ServerAppOptions): ServerApp {
   app.disable('x-powered-by');
 
   app.use(opts.appsHost ?? (createAppsHostMiddleware() as RequestHandler));
+  // Everything below is the dashboard host: no page of it is ever framed.
+  app.use(createSecurityHeadersMiddleware());
   if (opts.assetUpload) app.all(`${ASSET_UPLOAD_PATH_PREFIX}:token`, opts.assetUpload);
   if (opts.screenshotUpload) app.all(`${SCREENSHOT_UPLOAD_PATH_PREFIX}:id`, opts.screenshotUpload);
   app.use(createOriginCheckMiddleware() as RequestHandler);
